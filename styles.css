@@ -934,3 +934,4 @@ code { font: 12px ui-monospace, monospace; padding: 1px 5px; border-radius: 5px;
   .t-week, .t-end { align-self: flex-start; }
   .fo-name h1 { font-size: 23px; }
 }
+body.offline .brand strong::after { content: " · offline"; color: var(--danger); font-size: 11px; font-weight: 700; }

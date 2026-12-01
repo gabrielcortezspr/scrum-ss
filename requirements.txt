@@ -1,0 +1,1 @@
+# O Varal usa so a biblioteca padrao do Python. Nada pra instalar por enquanto.

@@ -6,6 +6,7 @@
 'use strict';
 (() => {
   const KEY = 'varal.v2';
+  const UIKEY = 'varal.ui';
   const CFG = window.VARAL_CONFIG || {};
   const MEET_SECS = Math.max(1, +CFG.minutosReuniao || 15) * 60;
   const COLUMNS = [
@@ -131,16 +132,70 @@
   function load() {
     let s = null;
     try { const raw = localStorage.getItem(KEY); if (raw) s = JSON.parse(raw); } catch (e) { /* ignora */ }
-    if (s) { s = normalize(s); s.ui.week = thisWeek(); return s; }
-    s = normalize(emptyState());
-    seedExamples(s);
-    s.firstRun = true;
+    if (s) s = normalize(s);
+    else { s = normalize(emptyState()); seedExamples(s); s.firstRun = true; }
+    applyLocalUi(s);
     return s;
   }
+  // Preferências de tela (semana escolhida, filtros, quem tá falando…) ficam em cada navegador.
+  function applyLocalUi(s) {
+    try { const u = JSON.parse(localStorage.getItem(UIKEY) || 'null'); if (u) Object.assign(s.ui, u); } catch (e) { /* ignora */ }
+    s.ui.week = thisWeek();
+    normalizeUi(s);
+  }
+  function normalizeUi(s) {
+    if (!s.members.some((m) => m.id === s.ui.speaker)) s.ui.speaker = s.members[0].id;
+    if (s.ui.owner && !s.members.some((m) => m.id === s.ui.owner)) s.ui.owner = null;
+    if (s.ui.fPerson && !s.members.some((m) => m.id === s.ui.fPerson)) s.ui.fPerson = '';
+    if (s.ui.fProject && !s.projects.some((p) => p.id === s.ui.fProject)) s.ui.fProject = '';
+  }
+
+  /* ---------- salvar: servidor Python (dados/varal.json) ou só o navegador ---------- */
+  const SERVER = location.protocol === 'http:' || location.protocol === 'https:';
   let saveWarned = false;
+  let rev = 0, pushT = null, pushing = false, dirty = false, offline = false;
+  const shared = () => { const { ui, firstRun, ...rest } = S; return rest; };
   function save() {
-    try { localStorage.setItem(KEY, JSON.stringify(S)); }
-    catch (e) { if (!saveWarned) { saveWarned = true; toast('Não deu pra salvar no navegador 😕 Exporte um backup.'); } }
+    try {
+      localStorage.setItem(UIKEY, JSON.stringify(S.ui));
+      localStorage.setItem(KEY, JSON.stringify(S));
+    } catch (e) { if (!SERVER && !saveWarned) { saveWarned = true; toast('Não deu pra salvar no navegador 😕 Exporte um backup.'); } }
+    if (SERVER) { dirty = true; clearTimeout(pushT); pushT = setTimeout(push, 350); }
+  }
+  function setOffline(v) {
+    if (v === offline) return;
+    offline = v;
+    document.body.classList.toggle('offline', v);
+    toast(v ? 'Sem conexão com o servidor. Tentando de novo…' : 'Conectado de novo ✓');
+  }
+  async function push() {
+    if (pushing) { clearTimeout(pushT); pushT = setTimeout(push, 250); return; }
+    pushing = true; dirty = false;
+    try {
+      const r = await fetch('/api/state', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ rev, data: shared() }) });
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      rev = (await r.json()).rev;
+      setOffline(false);
+    } catch (e) {
+      dirty = true; setOffline(true);
+      clearTimeout(pushT); pushT = setTimeout(push, 3000);
+    } finally { pushing = false; }
+  }
+  function adopt(data) { const ui = S.ui; S = normalize({ ...data, ui }); normalizeUi(S); }
+  // Puxa o que outra pessoa mudou (se ninguém estiver no meio de uma edição aqui)
+  async function poll() {
+    if (dirty || pushing || (drag && drag.started)) return;
+    try {
+      const r = await fetch('/api/rev', { cache: 'no-store' });
+      const srv = (await r.json()).rev;
+      setOffline(false);
+      if (srv <= rev) return;
+      const st = await (await fetch('/api/state', { cache: 'no-store' })).json();
+      if (dirty || pushing || (drag && drag.started) || !st.data) return;
+      rev = st.rev;
+      adopt(st.data);
+      refresh(true);
+    } catch (e) { setOffline(true); }
   }
 
   let S = load();
@@ -1032,8 +1087,8 @@
 
   /* ---------- refresh geral ---------- */
   let boardT;
-  function refresh() {
-    save();
+  function refresh(fromServer) {
+    if (!fromServer) save();
     if (!drag || !drag.started) renderBoard();
     if (openId) renderSheet();
     renderDaily();
@@ -1337,12 +1392,26 @@
     if (t) { t.innerHTML = timerHTML(); t.classList.toggle('over', now() - S.activeMeeting.startedAt > MEET_SECS * 1000); }
   }, 1000);
 
-  $('#today').textContent = `${weekLabel(thisWeek())} · ${fmtDay(now())}`;
-  renderBoard();
-  renderDaily();
-  setTimeout(() => $('#board').classList.remove('intro'), 1600);
-  if (S.firstRun) {
-    delete S.firstRun; save();
-    setTimeout(() => toast('Uns stickers de exemplo pra brincar. Limpa em ⋯ quando quiser.'), 900);
+  async function boot() {
+    if (SERVER) {
+      try {
+        const st = await (await fetch('/api/state', { cache: 'no-store' })).json();
+        rev = st.rev;
+        if (st.data) adopt(st.data);   // já tem dados no servidor
+        else save();                   // primeira vez: sobe o que tem (exemplos ou dados antigos do navegador)
+      } catch (e) {
+        setOffline(true);
+      }
+      setInterval(poll, 3000);
+    }
+    $('#today').textContent = `${weekLabel(thisWeek())} · ${fmtDay(now())}`;
+    renderBoard();
+    renderDaily();
+    setTimeout(() => $('#board').classList.remove('intro'), 1600);
+    if (S.firstRun) {
+      delete S.firstRun; save();
+      setTimeout(() => toast('Uns stickers de exemplo pra brincar. Limpa em ⋯ quando quiser.'), 900);
+    }
   }
+  boot();
 })();
