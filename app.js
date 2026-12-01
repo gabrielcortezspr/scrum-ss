@@ -1,19 +1,24 @@
-/* ============ Varal · Daily ============
- * Kanban de projetos em varais + daily rápida de 15 min.
- * Tudo fica salvo no navegador (localStorage). Use Exportar/Importar pra backup.
+/* ============ Varal · Semana ============
+ * Stickers de trabalho pendurados em varais, organizados por semana do ano (Week 49, Week 50…).
+ * Cada sticker: projeto (cadastrado), responsáveis (cadastrados) e semana.
+ * Pessoas e projetos pré-prontos vêm do config.js. Dados ficam no navegador (localStorage).
  */
 'use strict';
 (() => {
-  const KEY = 'varal.v1';
-  const DAILY_SECS = 15 * 60;
+  const KEY = 'varal.v2';
+  const CFG = window.VARAL_CONFIG || {};
+  const MEET_SECS = Math.max(1, +CFG.minutosReuniao || 15) * 60;
   const COLUMNS = [
     { id: 'fila', name: 'Na fila', hint: 'ainda não começou' },
     { id: 'andamento', name: 'Em andamento', hint: 'mão na massa' },
     { id: 'travado', name: 'Travado', hint: 'esperando alguém ou algo' },
     { id: 'entregue', name: 'Entregue', hint: 'pronto, já era 🎉' },
   ];
-  const PAPERS = ['#fff2a8', '#ffd6cc', '#d4ecff', '#d9f2d0', '#e7dbff', '#ffe2b0', '#f5f1e8'];
-  const MCOLORS = ['#0a84ff', '#ff375f', '#30b158', '#ff9f0a', '#bf5af2', '#40c8e0', '#ac8e68'];
+  const COL_RANK = { andamento: 0, travado: 1, fila: 2, entregue: 3 };
+  const PAPER_NAMES = { amarelo: '#fff2a8', rosa: '#ffd6cc', azul: '#d4ecff', verde: '#d9f2d0', lilas: '#e7dbff', lilás: '#e7dbff', laranja: '#ffe2b0', bege: '#f5f1e8' };
+  const PAPERS = Object.values(PAPER_NAMES).filter((v, i, a) => a.indexOf(v) === i);
+  const PERSON_NAMES = { azul: '#0a84ff', rosa: '#ff375f', verde: '#30b158', laranja: '#ff9f0a', roxo: '#bf5af2', ciano: '#40c8e0', marrom: '#ac8e68' };
+  const MCOLORS = Object.values(PERSON_NAMES);
 
   /* ---------- utilidades ---------- */
   const $ = (s, r = document) => r.querySelector(s);
@@ -21,72 +26,116 @@
   const uid = () => Math.random().toString(36).slice(2, 9) + Date.now().toString(36).slice(-4);
   const now = () => Date.now();
   const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const slug = (s) => String(s).normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
   const dayStart = (ts) => { const d = new Date(ts); d.setHours(0, 0, 0, 0); return d.getTime(); };
-  const dayKey = (ts) => new Date(dayStart(ts)).toISOString().slice(0, 10) + dayStart(ts);
   const daysAgo = (ts) => Math.round((dayStart(now()) - dayStart(ts)) / 864e5);
   const fmtDay = (ts) => new Date(ts).toLocaleDateString('pt-BR', { weekday: 'long', day: 'numeric', month: 'long' });
+  const fmtShort = (ts) => new Date(ts).toLocaleDateString('pt-BR', { day: 'numeric', month: 'short' }).replace('.', '');
   const fmtTime = (ts) => new Date(ts).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
-  const relDay = (ts) => { const d = daysAgo(ts); return d === 0 ? 'Hoje' : d === 1 ? 'Ontem' : fmtDay(ts); };
+  const fmtWdTime = (ts) => new Date(ts).toLocaleDateString('pt-BR', { weekday: 'short' }).replace('.', '') + ' ' + fmtTime(ts);
   const relAge = (ts) => { const d = daysAgo(ts); return d <= 0 ? 'hoje' : d === 1 ? 'ontem' : `há ${d} dias`; };
   const plural = (n, s, p) => `${n} ${n === 1 ? s : p}`;
   const trunc = (s, n) => (s.length > n ? s.slice(0, n - 1).trimEnd() + '…' : s);
   const hash = (s) => { let h = 7; for (const c of s) h = (h * 31 + c.charCodeAt(0)) | 0; return Math.abs(h); };
   const tiltOf = (id) => (((hash(id) % 9) - 4) * 0.55).toFixed(2);
-  const isTyping = () => { const a = document.activeElement; return a && (a.tagName === 'INPUT' || a.tagName === 'TEXTAREA' || a.isContentEditable); };
+  const isTyping = () => { const a = document.activeElement; return a && (a.tagName === 'INPUT' || a.tagName === 'TEXTAREA' || a.tagName === 'SELECT' || a.isContentEditable); };
+
+  /* ---------- semanas ISO (Week 49 etc.) ---------- */
+  function isoWeek(ts) {
+    const d = new Date(ts); d.setHours(0, 0, 0, 0);
+    d.setDate(d.getDate() + 3 - ((d.getDay() + 6) % 7));
+    const y = d.getFullYear();
+    const w1 = new Date(y, 0, 4);
+    const w = 1 + Math.round(((d - w1) / 864e5 - 3 + ((w1.getDay() + 6) % 7)) / 7);
+    return { y, w };
+  }
+  const wkKey = (y, w) => `${y}-W${String(w).padStart(2, '0')}`;
+  const weekOf = (ts) => { const { y, w } = isoWeek(ts); return wkKey(y, w); };
+  const wkYear = (k) => +k.slice(0, 4);
+  const wkNum = (k) => +k.slice(6);
+  function weekStart(k) {
+    const jan4 = new Date(wkYear(k), 0, 4);
+    const mon = new Date(jan4);
+    mon.setDate(jan4.getDate() - ((jan4.getDay() + 6) % 7) + (wkNum(k) - 1) * 7);
+    mon.setHours(0, 0, 0, 0);
+    return mon.getTime();
+  }
+  function weekEnd(k) { const d = new Date(weekStart(k)); d.setDate(d.getDate() + 7); return d.getTime() - 1; }
+  function shiftWeek(k, n) { const d = new Date(weekStart(k)); d.setDate(d.getDate() + 7 * n + 3); return weekOf(d.getTime()); }
+  const thisWeek = () => weekOf(now());
+  const weekLabel = (k) => `Week ${wkNum(k)}` + (wkYear(k) !== isoWeek(now()).y ? ` · ${wkYear(k)}` : '');
+  const weekShort = (k) => `W${wkNum(k)}`;
+  const weekRange = (k) => `${fmtShort(weekStart(k))} – ${fmtShort(weekEnd(k))}`;
+  const inWeek = (ts, k) => ts && ts >= weekStart(k) && ts <= weekEnd(k);
 
   /* ---------- estado ---------- */
   function emptyState() {
     return {
-      members: [
-        { id: uid(), name: 'Eu', color: MCOLORS[0] },
-        { id: uid(), name: 'Pessoa 2', color: MCOLORS[1] },
-        { id: uid(), name: 'Pessoa 3', color: MCOLORS[2] },
-      ],
-      projects: [], notes: [], tasks: [], dailies: [],
-      activeDaily: null,
-      ui: { speaker: null, owner: null, showDone: false },
+      members: [], projects: [], stickers: [], notes: [], tasks: [], meetings: [], removed: [],
+      activeMeeting: null,
+      ui: { speaker: null, owner: null, showDone: false, week: thisWeek(), fProject: '', fPerson: '' },
     };
   }
-  function seed() {
-    const s = emptyState();
-    const [a, b, c] = s.members;
-    const t0 = now();
-    const mk = (title, column, color, order, desc = '') => {
-      const p = { id: uid(), title, desc, column, color, order, createdAt: t0 - 3 * 864e5 };
-      s.projects.push(p); return p;
+  const colorFrom = (v, names, fallback) => (v && (names[slug(v)] || names[v] || (/^#[0-9a-f]{3,8}$/i.test(v) ? v : null))) || fallback;
+  function applyConfig(s) {
+    (CFG.pessoas || []).forEach((p) => {
+      const nome = (typeof p === 'string' ? p : p && p.nome || '').trim();
+      if (!nome) return;
+      const id = 'cfg-p-' + slug(nome);
+      if (s.removed.includes(id) || s.members.some((m) => m.id === id)) return;
+      s.members.push({ id, name: nome, color: colorFrom(p.cor, PERSON_NAMES, MCOLORS[s.members.length % MCOLORS.length]) });
+    });
+    (CFG.projetos || []).forEach((p) => {
+      const nome = (typeof p === 'string' ? p : p && p.nome || '').trim();
+      if (!nome) return;
+      const id = 'cfg-pr-' + slug(nome);
+      if (s.removed.includes(id) || s.projects.some((x) => x.id === id)) return;
+      s.projects.push({ id, name: nome, color: colorFrom(p.cor, PAPER_NAMES, PAPERS[s.projects.length % PAPERS.length]) });
+    });
+    if (!s.members.length) s.members.push({ id: uid(), name: 'Eu', color: MCOLORS[0] });
+    if (!s.projects.length) s.projects.push({ id: uid(), name: 'Geral', color: PAPERS[0] });
+  }
+  function seedExamples(s) {
+    const wk = thisWeek(), prev = shiftWeek(wk, -1), t0 = now();
+    const P = s.projects, M = s.members;
+    const pr = (i) => P[i % P.length].id;
+    const mb = (...is) => [...new Set(is.map((i) => M[i % M.length].id))];
+    const mk = (title, pi, owners, column, week, order) => {
+      const st = { id: uid(), title, desc: '', projectId: pr(pi), owners, column, week, order, createdAt: t0 - 2 * 864e5, doneAt: column === 'entregue' ? t0 - 864e5 : null, example: true };
+      s.stickers.push(st); return st;
     };
-    const p1 = mk('Site novo', 'andamento', PAPERS[0], 0, 'Landing + blog');
-    const p2 = mk('Relatório mensal', 'andamento', PAPERS[2], 1);
-    const p3 = mk('Integração com a API', 'travado', PAPERS[1], 0, 'Esperando credenciais do cliente');
-    mk('App de estoque', 'fila', PAPERS[3], 0);
-    mk('Treinamento da equipe', 'entregue', PAPERS[4], 0);
+    const a = mk('Exemplo: tela de login', 0, mb(0), 'andamento', wk, 0);
+    mk('Exemplo: relatório de vendas', 1, mb(1, 2), 'andamento', wk, 1);
+    const c = mk('Exemplo: integração com fornecedor', 2, mb(2), 'travado', prev, 0);
+    mk('Exemplo: ajustar layout', 0, mb(1), 'fila', wk, 0);
+    mk('Exemplo: treinamento', 3, mb(0, 1), 'entregue', wk, 0);
     s.tasks.push(
-      { id: uid(), projectId: p1.id, text: 'Revisar textos da home', ownerId: b.id, createdAt: t0 - 864e5, doneAt: null },
-      { id: uid(), projectId: p1.id, text: 'Subir pra produção', ownerId: a.id, createdAt: t0 - 864e5, doneAt: null },
-      { id: uid(), projectId: p3.id, text: 'Cobrar o cliente das chaves de acesso', ownerId: c.id, createdAt: t0 - 2 * 864e5, doneAt: null },
-      { id: uid(), projectId: p2.id, text: 'Puxar números de vendas', ownerId: a.id, createdAt: t0 - 2 * 864e5, doneAt: t0 - 864e5 },
+      { id: uid(), stickerId: a.id, text: 'Revisar validação de senha', ownerId: M[0].id, createdAt: t0 - 864e5, doneAt: null },
+      { id: uid(), stickerId: c.id, text: 'Cobrar as credenciais', ownerId: M[M.length - 1].id, createdAt: t0 - 3 * 864e5, doneAt: null },
     );
-    s.notes.push(
-      { id: uid(), projectId: p1.id, kind: 'note', authorId: b.id, text: 'Layout aprovado. Falta só ajustar os textos.', ts: t0 - 864e5 },
-      { id: uid(), projectId: p3.id, kind: 'note', authorId: c.id, text: 'Mandei e-mail, sem resposta ainda.', ts: t0 - 864e5 },
-    );
-    s.ui.speaker = a.id;
-    s.seeded = true;
-    return s;
+    s.notes.push({ id: uid(), stickerId: a.id, kind: 'note', authorId: M[0].id, text: 'Layout aprovado, falta só a validação.', ts: t0 - 864e5 });
   }
   function normalize(s) {
     const e = emptyState();
-    for (const k of ['members', 'projects', 'notes', 'tasks', 'dailies']) if (!Array.isArray(s[k])) s[k] = e[k];
-    if (!s.members.length) s.members = e.members;
-    s.ui = Object.assign({ speaker: null, owner: null, showDone: false }, s.ui || {});
+    for (const k of ['members', 'projects', 'stickers', 'notes', 'tasks', 'meetings', 'removed']) if (!Array.isArray(s[k])) s[k] = e[k];
+    s.ui = Object.assign(e.ui, s.ui || {});
+    if (s.activeMeeting === undefined) s.activeMeeting = null;
+    applyConfig(s);
+    s.stickers.forEach((st) => { if (!Array.isArray(st.owners)) st.owners = []; if (!st.week) st.week = weekOf(st.createdAt || now()); });
     if (!s.members.some((m) => m.id === s.ui.speaker)) s.ui.speaker = s.members[0].id;
     if (s.ui.owner && !s.members.some((m) => m.id === s.ui.owner)) s.ui.owner = null;
-    if (s.activeDaily === undefined) s.activeDaily = null;
+    if (s.ui.fPerson && !s.members.some((m) => m.id === s.ui.fPerson)) s.ui.fPerson = '';
+    if (s.ui.fProject && !s.projects.some((p) => p.id === s.ui.fProject)) s.ui.fProject = '';
     return s;
   }
   function load() {
-    try { const raw = localStorage.getItem(KEY); if (raw) return normalize(JSON.parse(raw)); } catch (e) { /* ignora */ }
-    return normalize(seed());
+    let s = null;
+    try { const raw = localStorage.getItem(KEY); if (raw) s = JSON.parse(raw); } catch (e) { /* ignora */ }
+    if (s) { s = normalize(s); s.ui.week = thisWeek(); return s; }
+    s = normalize(emptyState());
+    seedExamples(s);
+    s.firstRun = true;
+    return s;
   }
   let saveWarned = false;
   function save() {
@@ -101,22 +150,38 @@
   let summaryId = null;
   let lastStageKey = '';
   let stageDir = 'r';
+  let newDraft = null;
   const drafts = {};
 
-  const proj = (id) => S.projects.find((p) => p.id === id);
+  const stk = (id) => S.stickers.find((s) => s.id === id);
   const member = (id) => S.members.find((m) => m.id === id);
+  const project = (id) => S.projects.find((p) => p.id === id);
+  const projName = (id) => project(id)?.name || 'Sem projeto';
+  const paperOf = (st) => project(st.projectId)?.color || '#eeeeee';
   const colName = (id) => (COLUMNS.find((c) => c.id === id) || {}).name || id;
-  const projectsIn = (col) => S.projects.filter((p) => p.column === col).sort((a, b) => a.order - b.order);
-  const openTasks = (pid) => S.tasks.filter((t) => t.projectId === pid && !t.doneAt).sort((a, b) => a.createdAt - b.createdAt);
+  const openTasks = (sid) => S.tasks.filter((t) => t.stickerId === sid && !t.doneAt).sort((a, b) => a.createdAt - b.createdAt);
   const initials = (n) => { const p = String(n).trim().split(/\s+/); return ((p[0] || '?')[0] + (p[1] ? p[1][0] : (p[0] || '')[1] || '')).toUpperCase(); };
   const avatar = (m, cls = '') => (m ? `<span class="av ${cls}" style="--c:${m.color}" title="${esc(m.name)}">${esc(initials(m.name))}</span>` : '');
-  function logEvent(pid, text) { S.notes.push({ id: uid(), projectId: pid, kind: 'event', authorId: null, text, ts: now() }); }
+  const ownerNames = (st) => st.owners.map(member).filter(Boolean).map((m) => m.name);
+  function logEvent(sid, text) { S.notes.push({ id: uid(), stickerId: sid, kind: 'event', authorId: null, text, ts: now() }); }
+
+  // O que aparece no quadro na semana escolhida:
+  // stickers da semana + os de semanas anteriores que ainda não foram entregues (vêm "arrastados").
+  function visible(st) {
+    if (S.ui.fProject && st.projectId !== S.ui.fProject) return false;
+    if (S.ui.fPerson && !st.owners.includes(S.ui.fPerson)) return false;
+    const wk = S.ui.week;
+    if (wk === 'all') return true;
+    if (st.column === 'entregue') return st.week === wk || inWeek(st.doneAt, wk);
+    return st.week <= wk;
+  }
+  const stickersIn = (col) => S.stickers.filter((s) => s.column === col && visible(s)).sort((a, b) => a.order - b.order);
 
   /* ---------- toast / confete ---------- */
   let toastT;
   function toast(msg) {
     const t = $('#toast'); t.textContent = msg; t.classList.add('show');
-    clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('show'), 2400);
+    clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('show'), 2600);
   }
   function confetti(x, y, n = 36) {
     const colors = ['#ff375f', '#0a84ff', '#30d158', '#ffd60a', '#bf5af2', '#ff9f0a'];
@@ -125,8 +190,7 @@
       c.className = 'confetti';
       c.style.left = x + 'px'; c.style.top = y + 'px';
       c.style.background = colors[i % colors.length];
-      const dx = (Math.random() - 0.5) * 360;
-      c.style.setProperty('--dx', dx + 'px');
+      c.style.setProperty('--dx', (Math.random() - 0.5) * 360 + 'px');
       c.style.setProperty('--up', -(80 + Math.random() * 120) + 'px');
       c.style.setProperty('--fall', 120 + Math.random() * 220 + 'px');
       c.style.setProperty('--r', (Math.random() - 0.5) * 900 + 'deg');
@@ -136,40 +200,62 @@
     }
   }
 
+  /* ---------- barra de semana e filtros ---------- */
+  function renderFilterbar() {
+    const el = $('#filterbar');
+    const wk = S.ui.week;
+    const all = wk === 'all';
+    const cur = thisWeek();
+    el.classList.toggle('hidden', view !== 'board');
+    el.innerHTML = `
+      <div class="weeknav glass">
+        <button class="icon-btn" data-act="week-shift" data-n="-1" aria-label="Semana anterior" ${all ? 'disabled' : ''}>‹</button>
+        <div class="wk-label"><b>${all ? 'Todas as semanas' : weekLabel(wk)}</b><span>${all ? 'tudo que existe' : weekRange(wk) + (wk === cur ? ' · semana atual' : '')}</span></div>
+        <button class="icon-btn" data-act="week-shift" data-n="1" aria-label="Próxima semana" ${all ? 'disabled' : ''}>›</button>
+        ${wk !== cur ? '<button class="btn small" data-act="week-now">Semana atual</button>' : ''}
+        <button class="btn small ${all ? 'on' : ''}" data-act="week-all">Todas</button>
+      </div>
+      <div class="filters glass">
+        <label>Projeto <select data-filter="fProject"><option value="">Todos</option>${S.projects.map((p) => `<option value="${p.id}" ${S.ui.fProject === p.id ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</select></label>
+        <label>Pessoa <select data-filter="fPerson"><option value="">Todas</option>${S.members.map((m) => `<option value="${m.id}" ${S.ui.fPerson === m.id ? 'selected' : ''}>${esc(m.name)}</option>`).join('')}</select></label>
+      </div>`;
+  }
+
   /* ---------- quadro (varais) ---------- */
-  function cardHTML(p, i) {
-    const open = openTasks(p.id);
-    const notes = S.notes.filter((n) => n.projectId === p.id && n.kind === 'note').sort((a, b) => b.ts - a.ts);
-    const last = notes[0];
-    const owners = [...new Set(open.map((t) => t.ownerId).filter(Boolean))].map(member).filter(Boolean);
-    const chip = p.column === 'entregue' && !open.length
-      ? '<span class="chip ok">✓ entregue</span>'
-      : open.length ? `<span class="chip warn">${plural(open.length, 'pendência', 'pendências')}</span>` : '<span class="chip ok">sem pendências</span>';
-    return `<article class="card" data-id="${p.id}" style="--paper:${p.color};--tilt:${tiltOf(p.id)}deg;--n:${i}" tabindex="0" aria-label="${esc(p.title)}">
+  function cardHTML(st, i) {
+    const open = openTasks(st.id);
+    const last = S.notes.filter((n) => n.stickerId === st.id && n.kind === 'note').sort((a, b) => b.ts - a.ts)[0];
+    const owners = st.owners.map(member).filter(Boolean);
+    const carried = S.ui.week !== 'all' && st.week < S.ui.week && st.column !== 'entregue';
+    const chip = open.length ? `<span class="chip warn">${plural(open.length, 'pendência', 'pendências')}</span>` : '';
+    return `<article class="card" data-id="${st.id}" style="--paper:${paperOf(st)};--tilt:${tiltOf(st.id)}deg;--n:${i}" tabindex="0" aria-label="${esc(st.title)}">
       <div class="pin"></div>
+      <div class="stamp ${carried ? 'old' : ''}" title="${weekLabel(st.week)}">${weekShort(st.week)}</div>
       <div class="card-body">
-        <h3>${esc(p.title || 'Sem nome')}</h3>
-        ${p.desc ? `<p class="desc">${esc(trunc(p.desc, 70))}</p>` : ''}
-        ${last ? `<p class="last"><b>${esc(member(last.authorId)?.name || 'Alguém')}:</b> ${esc(last.text)}</p>` : ''}
-        <footer>${chip}<span class="avs">${owners.map((m) => avatar(m, 'sm')).join('')}</span><span class="when">${last ? relAge(last.ts) : ''}</span></footer>
+        <div class="proj-label">${esc(projName(st.projectId))}</div>
+        <h3>${esc(st.title || 'Sem título')}</h3>
+        <div class="owners-line">${owners.length ? owners.map((m) => `<span class="owner-tag">${avatar(m, 'sm')}${esc(m.name)}</span>`).join('') : '<span class="no-owner">sem responsável</span>'}</div>
+        ${last ? `<p class="last"><b>${esc(member(last.authorId)?.name || 'Alguém')}:</b> ${esc(trunc(last.text, 120))}</p>` : ''}
+        ${chip || carried ? `<footer>${chip}${carried ? `<span class="carry">↪ vem da ${weekShort(st.week)}</span>` : ''}</footer>` : ''}
       </div>
     </article>`;
   }
 
   function renderBoard() {
+    renderFilterbar();
     const el = $('#board');
     const scrolls = $$('.line-scroll', el).map((s) => s.scrollLeft);
     let n = 0;
     el.innerHTML = COLUMNS.map((c) => {
-      const ps = projectsIn(c.id);
+      const ss = stickersIn(c.id);
       return `<section class="line" data-col="${c.id}">
-        <header class="line-head"><h2>${c.name}</h2><span class="count">${ps.length}</span><span class="hint">${c.hint}</span></header>
+        <header class="line-head"><h2>${c.name}</h2><span class="count">${ss.length}</span><span class="hint">${c.hint}</span></header>
         <div class="line-scroll"><div class="line-track">
           <svg class="rope" viewBox="0 0 100 40" preserveAspectRatio="none" aria-hidden="true">
             <path class="rope-base" d="M0,8 Q50,56 100,8"/><path class="rope-twist" d="M0,8 Q50,56 100,8"/>
           </svg>
-          ${ps.map((p) => cardHTML(p, n++)).join('')}
-          ${ps.length ? '' : '<div class="empty">pendura um card aqui</div>'}
+          ${ss.map((st) => cardHTML(st, n++)).join('')}
+          ${ss.length ? '' : '<div class="empty">pendura um sticker aqui</div>'}
         </div></div>
       </section>`;
     }).join('');
@@ -232,7 +318,6 @@
     if (!d || !d.started) return;
     const dx = d.px - d.lastX; d.lastX = d.px;
     d.vx = d.vx * 0.72 + dx * 0.28;
-    // o papel fica pra trás quando você puxa: balança no sentido oposto ao movimento
     const target = Math.max(-30, Math.min(30, d.vx * 1.5));
     d.av += (target - d.ang) * 0.16;
     d.av *= 0.8;
@@ -279,12 +364,19 @@
     if (d.px < r.left + 70) sc.scrollLeft -= 14;
     else if (d.px > r.right - 70) sc.scrollLeft += 14;
   }
+  function moveTo(st, col) {
+    if (st.column === col) return false;
+    st.column = col;
+    st.doneAt = col === 'entregue' ? now() : null;
+    logEvent(st.id, `Movido para “${colName(col)}”`);
+    return true;
+  }
   function onPointerUp(e) {
     if (!drag) return;
     const d = drag;
     if (!d.started) {
       drag = null;
-      if (e.type === 'pointerup' && e.target.closest('#board .card') === d.card) openProject(d.id);
+      if (e.type === 'pointerup' && e.target.closest('#board .card') === d.card) openSticker(d.id);
       return;
     }
     cancelAnimationFrame(d.raf);
@@ -298,14 +390,10 @@
     card.style.transform = `rotate(${tiltOf(d.id)}deg) scale(1)`;
 
     const col = ph.closest('.line').dataset.col;
-    const order = [...ph.parentNode.children]
-      .filter((x) => x.matches('.card, .placeholder'))
-      .map((x) => (x === ph ? d.id : x.dataset.id));
-    const p = proj(d.id);
-    const moved = p.column !== col;
-    order.forEach((id, i) => { const q = proj(id); if (q) q.order = i; });
-    p.column = col;
-    if (moved) logEvent(p.id, `Movido para “${colName(col)}”`);
+    const order = [...ph.parentNode.children].filter((x) => x.matches('.card, .placeholder')).map((x) => (x === ph ? d.id : x.dataset.id));
+    const st = stk(d.id);
+    order.forEach((id, i) => { const q = stk(id); if (q) q.order = i; });
+    const moved = moveTo(st, col);
     save();
 
     setTimeout(() => {
@@ -324,14 +412,31 @@
     }, 340);
   }
 
-  /* ---------- área de trabalho: pendências + conversas ---------- */
-  function memberPicker(kind, selected, withNone) {
-    const lbl = kind === 'owner' ? 'quem fica com essa?' : 'quem tá falando?';
-    return `<div class="picker" role="group" aria-label="${lbl}"><span class="lbl">${lbl}</span>
-      ${S.members.map((m) => `<button type="button" class="pick ${selected === m.id ? 'on' : ''}" data-act="${kind}" data-mid="${m.id}">${avatar(m, 'sm')}${esc(m.name)}</button>`).join('')}
-      ${withNone ? `<button type="button" class="pick none ${!selected ? 'on' : ''}" data-act="${kind}" data-mid="">ninguém</button>` : ''}
+  /* ---------- seletores (pessoas / projetos / semana) ---------- */
+  function memberPicker(kind, selected, opts = {}) {
+    const lbl = opts.label ?? (kind === 'owner' ? 'quem fica com essa?' : 'quem tá falando?');
+    const multi = Array.isArray(selected);
+    const isOn = (id) => (multi ? selected.includes(id) : selected === id);
+    return `<div class="picker" role="group" aria-label="${esc(lbl)}">${lbl ? `<span class="lbl">${esc(lbl)}</span>` : ''}
+      ${S.members.map((m) => `<button type="button" class="pick ${isOn(m.id) ? 'on' : ''}" data-act="${kind}" data-mid="${m.id}" aria-pressed="${isOn(m.id)}">${avatar(m, 'sm')}${esc(m.name)}</button>`).join('')}
+      ${opts.none ? `<button type="button" class="pick none ${!selected ? 'on' : ''}" data-act="${kind}" data-mid="">ninguém</button>` : ''}
     </div>`;
   }
+  function projectPicker(kind, selected) {
+    return `<div class="picker" role="group" aria-label="Projeto">
+      ${S.projects.map((p) => `<button type="button" class="pick proj ${selected === p.id ? 'on' : ''}" style="--paper:${p.color}" data-act="${kind}" data-prid="${p.id}"><i></i>${esc(p.name)}</button>`).join('')}
+    </div>`;
+  }
+  function weekStepper(kind, wk) {
+    return `<div class="stepper">
+      <button type="button" class="icon-btn" data-act="${kind}" data-n="-1" aria-label="Semana anterior">‹</button>
+      <div class="wk-label"><b>${weekLabel(wk)}</b><span>${weekRange(wk)}</span></div>
+      <button type="button" class="icon-btn" data-act="${kind}" data-n="1" aria-label="Próxima semana">›</button>
+      ${wk !== thisWeek() ? `<button type="button" class="btn small" data-act="${kind}" data-n="now">Semana atual</button>` : ''}
+    </div>`;
+  }
+
+  /* ---------- área de trabalho: pendências + conversas ---------- */
   function taskLi(t) {
     const m = member(t.ownerId);
     return `<li class="task ${t.doneAt ? 'done' : ''}" data-id="${t.id}">
@@ -343,35 +448,35 @@
     </li>`;
   }
   function timelineHTML(list) {
-    if (!list.length) return '<p class="none">Ainda nada anotado. O que rolou hoje?</p>';
+    if (!list.length) return '<p class="none">Ainda nada anotado. O que rolou?</p>';
     const groups = [];
     let cur = null;
     for (const n of list) {
-      const k = dayKey(n.ts);
-      if (!cur || cur.k !== k) { cur = { k, ts: n.ts, items: [] }; groups.push(cur); }
+      const k = weekOf(n.ts);
+      if (!cur || cur.k !== k) { cur = { k, items: [] }; groups.push(cur); }
       cur.items.push(n);
     }
-    return groups.map((g) => `<div class="tl-day"><div class="tl-date">${relDay(g.ts)}</div>
+    return groups.map((g) => `<div class="tl-day"><div class="tl-date">${weekLabel(g.k)} <small>${weekRange(g.k)}</small></div>
       ${g.items.map((n) => (n.kind === 'event'
-        ? `<div class="tl-event"><span>${esc(n.text)}</span><time>${fmtTime(n.ts)}</time></div>`
+        ? `<div class="tl-event"><span>${esc(n.text)}</span><time>${fmtWdTime(n.ts)}</time></div>`
         : `<div class="tl-note">${avatar(member(n.authorId)) || '<span class="av" style="--c:#999">?</span>'}
-            <div class="bubble"><div class="meta"><b>${esc(member(n.authorId)?.name || 'Alguém')}</b><time>${fmtTime(n.ts)}</time>
+            <div class="bubble"><div class="meta"><b>${esc(member(n.authorId)?.name || 'Alguém')}</b><time>${fmtWdTime(n.ts)}</time>
             <button class="x" data-act="del-note" data-id="${n.id}" title="Apagar anotação" aria-label="Apagar">✕</button></div>
             <p>${esc(n.text).replace(/\n/g, '<br>')}</p></div></div>`)).join('')}
     </div>`).join('');
   }
-  function workHTML(p) {
-    const open = openTasks(p.id);
-    const done = S.tasks.filter((t) => t.projectId === p.id && t.doneAt).sort((a, b) => b.doneAt - a.doneAt);
-    const notes = S.notes.filter((n) => n.projectId === p.id).sort((a, b) => b.ts - a.ts);
-    const dv = (k) => esc(drafts[p.id + ':' + k] || '');
-    return `<div class="work" data-pid="${p.id}">
+  function workHTML(st) {
+    const open = openTasks(st.id);
+    const done = S.tasks.filter((t) => t.stickerId === st.id && t.doneAt).sort((a, b) => b.doneAt - a.doneAt);
+    const notes = S.notes.filter((n) => n.stickerId === st.id).sort((a, b) => b.ts - a.ts);
+    const dv = (k) => esc(drafts[st.id + ':' + k] || '');
+    return `<div class="work" data-sid="${st.id}">
       <section class="block">
         <div class="block-head"><h4>Pendências</h4><span>${open.length ? plural(open.length, 'aberta', 'abertas') : ''}</span></div>
         <div class="composer">
           <input data-in="task" placeholder="Nova pendência… (Enter)" value="${dv('task')}" autocomplete="off">
           <button class="add-btn" data-act="add-task">Adicionar</button>
-          ${memberPicker('owner', S.ui.owner, true)}
+          ${memberPicker('owner', S.ui.owner, { none: true })}
         </div>
         <ul class="tasks">${open.map(taskLi).join('') || '<li class="none">Nada pendente. Lindo! ✨</li>'}</ul>
         ${done.length ? `<details class="done-list" ${S.ui.showDone ? 'open' : ''}><summary>Feitas (${done.length})</summary><ul class="tasks">${done.map(taskLi).join('')}</ul></details>` : ''}
@@ -379,19 +484,19 @@
       <section class="block">
         <div class="block-head"><h4>O que a gente falou</h4></div>
         <div class="composer">
-          ${memberPicker('speaker', S.ui.speaker, false)}
+          ${memberPicker('speaker', S.ui.speaker)}
           <textarea data-in="note" rows="2" placeholder="Anota o que foi dito… (Enter salva · Shift+Enter pula linha)">${dv('note')}</textarea>
         </div>
         <div class="timeline">${timelineHTML(notes)}</div>
       </section>
     </div>`;
   }
-  function statusSeg(p) {
-    return `<div class="seg" role="group" aria-label="Status">${COLUMNS.map((c) => `<button class="${p.column === c.id ? 'on' : ''}" data-act="set-col" data-pid="${p.id}" data-col="${c.id}">${c.name}</button>`).join('')}</div>`;
+  function statusSeg(st) {
+    return `<div class="seg" role="group" aria-label="Status">${COLUMNS.map((c) => `<button class="${st.column === c.id ? 'on' : ''}" data-act="set-col" data-sid="${st.id}" data-col="${c.id}">${c.name}</button>`).join('')}</div>`;
   }
 
-  /* ---------- sheet do projeto ---------- */
-  function openProject(id) {
+  /* ---------- sheet do sticker ---------- */
+  function openSticker(id) {
     openId = id;
     renderSheet();
     $('#sheet').classList.add('open');
@@ -416,189 +521,282 @@
   }
   function renderSheet() {
     const sh = $('#sheet');
-    const p = proj(openId);
-    if (!p) { closeSheet(); return; }
-    const st = sh.scrollTop;
+    const st = stk(openId);
+    if (!st) { closeSheet(); return; }
+    const scroll = sh.scrollTop;
     const f = captureFocus(sh);
-    sh.style.setProperty('--paper', p.color);
+    sh.style.setProperty('--paper', paperOf(st));
     sh.innerHTML = `
       <div class="sheet-top">
-        <div class="sheet-paper"><div class="pin"></div>
-          <input class="title-in" data-field="title" data-pid="${p.id}" value="${esc(p.title)}" placeholder="Nome do projeto" autocomplete="off">
-          <textarea class="desc-in" data-field="desc" data-pid="${p.id}" rows="1" placeholder="Do que se trata (opcional)">${esc(p.desc || '')}</textarea>
+        <div class="sheet-paper"><div class="pin"></div><div class="stamp">${weekShort(st.week)}</div>
+          <div class="proj-label">${esc(projName(st.projectId))}</div>
+          <input class="title-in" data-field="title" data-sid="${st.id}" value="${esc(st.title)}" placeholder="O que é esse sticker?" autocomplete="off">
+          <textarea class="desc-in" data-field="desc" data-sid="${st.id}" rows="1" placeholder="Detalhes (opcional)">${esc(st.desc || '')}</textarea>
         </div>
         <button class="icon-btn" data-act="close-sheet" aria-label="Fechar" title="Fechar (Esc)">✕</button>
       </div>
-      <div class="sheet-controls">
-        ${statusSeg(p)}
-        <div class="swatches">${PAPERS.map((c) => `<button class="sw ${c === p.color ? 'on' : ''}" style="--c:${c}" data-act="set-color" data-pid="${p.id}" data-color="${c}" aria-label="Cor do papel"></button>`).join('')}</div>
+      <div class="fields">
+        <div class="field"><span class="f-lbl">Projeto</span>${projectPicker('set-project', st.projectId)}</div>
+        <div class="field"><span class="f-lbl">Responsáveis</span>${memberPicker('toggle-resp', st.owners, { label: '' })}</div>
+        <div class="field"><span class="f-lbl">Semana</span>${weekStepper('sticker-week', st.week)}</div>
+        <div class="field"><span class="f-lbl">Status</span>${statusSeg(st)}</div>
       </div>
-      ${workHTML(p)}
-      <div class="sheet-foot"><span class="muted">Criado ${relAge(p.createdAt)}</span>
-        <button class="btn danger-ghost" data-act="del-project" data-pid="${p.id}">Apagar projeto</button></div>`;
-    sh.scrollTop = st;
+      ${workHTML(st)}
+      <div class="sheet-foot"><span class="muted">Criado ${relAge(st.createdAt)}</span>
+        <button class="btn danger-ghost" data-act="del-sticker" data-sid="${st.id}">Apagar sticker</button></div>`;
+    sh.scrollTop = scroll;
     restoreFocus(sh, f);
   }
 
-  /* ---------- daily ---------- */
-  function startDaily() {
-    if (S.activeDaily) { renderDaily(); return; }
-    const order = [...projectsIn('andamento'), ...projectsIn('travado'), ...projectsIn('fila')].map((p) => p.id);
-    if (!order.length) { toast('Pendura um projeto no varal primeiro 🙂'); return; }
+  /* ---------- novo sticker ---------- */
+  function newSticker() {
+    const wk = S.ui.week === 'all' ? thisWeek() : S.ui.week;
+    newDraft = {
+      title: '',
+      projectId: S.ui.fProject || S.ui.lastProject || S.projects[0]?.id || '',
+      owners: S.ui.fPerson ? [S.ui.fPerson] : [],
+      week: wk,
+      column: 'andamento',
+    };
+    if (!project(newDraft.projectId)) newDraft.projectId = S.projects[0]?.id || '';
+    renderNewModal(true);
+  }
+  function renderNewModal(focus) {
+    const d = newDraft;
+    const m = $('#modal');
+    m.innerHTML = `<div class="modal-card wide" role="dialog" aria-label="Novo sticker">
+      <div class="new-paper" style="--paper:${project(d.projectId)?.color || '#eee'}"><div class="pin"></div><div class="stamp">${weekShort(d.week)}</div>
+        <div class="proj-label">${esc(projName(d.projectId))}</div>
+        <input class="title-in" id="newTitle" value="${esc(d.title)}" placeholder="O que vai ser feito?" autocomplete="off">
+      </div>
+      <div class="fields">
+        <div class="field"><span class="f-lbl">Projeto</span>${projectPicker('new-project', d.projectId)}</div>
+        <div class="field"><span class="f-lbl">Responsáveis</span>${memberPicker('new-resp', d.owners, { label: '' })}</div>
+        <div class="field"><span class="f-lbl">Semana</span>${weekStepper('new-week', d.week)}</div>
+        <div class="field"><span class="f-lbl">Varal</span><div class="seg">${COLUMNS.map((c) => `<button type="button" class="${d.column === c.id ? 'on' : ''}" data-act="new-col" data-col="${c.id}">${c.name}</button>`).join('')}</div></div>
+      </div>
+      <div class="modal-actions"><button class="btn" data-act="modal-close">Cancelar</button><button class="btn primary" data-act="new-create">Pendurar no varal</button></div>
+    </div>`;
+    m.classList.add('open');
+    const inp = $('#newTitle');
+    if (focus) setTimeout(() => inp.focus(), 60);
+    else { inp.focus(); inp.setSelectionRange(inp.value.length, inp.value.length); }
+  }
+  function createFromDraft() {
+    const d = newDraft;
+    d.title = $('#newTitle').value.trim();
+    if (!d.title) { toast('Dá um nome pro sticker'); $('#newTitle').focus(); return; }
+    if (!d.projectId) { toast('Escolhe um projeto'); return; }
+    const st = {
+      id: uid(), title: d.title, desc: '', projectId: d.projectId, owners: d.owners, week: d.week, column: d.column,
+      order: S.stickers.filter((x) => x.column === d.column).length, createdAt: now(), doneAt: d.column === 'entregue' ? now() : null,
+    };
+    S.stickers.push(st);
+    S.ui.lastProject = d.projectId;
+    logEvent(st.id, 'Sticker criado');
+    newDraft = null;
+    $('#modal').classList.remove('open');
+    if (view !== 'board') setView('board');
+    if (S.ui.week !== 'all' && st.week > S.ui.week) S.ui.week = st.week;
+    refresh();
+    const c = $(`#board .card[data-id="${st.id}"]`);
+    if (c) {
+      c.closest('.line-scroll').scrollLeft = c.offsetLeft - 60;
+      c.classList.add('landed');
+      c.addEventListener('animationend', () => c.classList.remove('landed'), { once: true });
+    }
+    if (!st.owners.length) toast('Pendurado! Ninguém ficou responsável ainda 👀');
+    else toast('Pendurado no varal 🧺');
+  }
+
+  /* ---------- reunião rápida ---------- */
+  function startMeeting() {
+    if (S.activeMeeting) { renderDaily(); return; }
+    const order = S.stickers.filter((s) => visible(s) && s.column !== 'entregue')
+      .sort((a, b) => projName(a.projectId).localeCompare(projName(b.projectId)) || COL_RANK[a.column] - COL_RANK[b.column] || a.order - b.order)
+      .map((s) => s.id);
+    if (!order.length) { toast('Nenhum sticker em aberto nesse filtro 🙂'); return; }
     closeSheet();
     summaryId = null;
-    S.activeDaily = { startedAt: now(), idx: 0, order };
+    S.activeMeeting = { startedAt: now(), idx: 0, order };
     lastStageKey = ''; stageDir = 'r';
     refresh();
   }
   function timerHTML() {
-    const d = S.activeDaily;
+    const d = S.activeMeeting;
     const el = (now() - d.startedAt) / 1000;
-    const rem = DAILY_SECS - el;
+    const rem = MEET_SECS - el;
     const over = rem < 0;
     const C = 2 * Math.PI * 20;
-    const frac = Math.min(1, el / DAILY_SECS);
+    const frac = Math.min(1, el / MEET_SECS);
     const s = Math.abs(Math.floor(rem));
     const txt = `${over ? '+' : ''}${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
     return `<svg viewBox="0 0 48 48" class="ring ${over ? 'over' : rem < 120 ? 'warn' : ''}"><circle cx="24" cy="24" r="20" class="trk"/><circle cx="24" cy="24" r="20" class="prog" stroke-dasharray="${C.toFixed(2)}" stroke-dashoffset="${(C * (1 - frac)).toFixed(2)}"/></svg>
-      <div class="t-txt"><b>${txt}</b><span>${over ? 'passou dos 15 min' : 'restantes'}</span></div>`;
+      <div class="t-txt"><b>${txt}</b><span>${over ? `passou dos ${MEET_SECS / 60} min` : 'restantes'}</span></div>`;
   }
   function renderDaily() {
     const el = $('#daily');
-    const d = S.activeDaily;
+    const d = S.activeMeeting;
     if (!d) {
       if (summaryId) { renderSummaryScreen(); return; }
       el.classList.add('hidden'); el.innerHTML = ''; return;
     }
-    d.order = d.order.filter((id) => proj(id));
-    if (!d.order.length) { S.activeDaily = null; save(); renderDaily(); return; }
+    d.order = d.order.filter((id) => stk(id));
+    if (!d.order.length) { S.activeMeeting = null; save(); renderDaily(); return; }
     d.idx = Math.max(0, Math.min(d.idx, d.order.length - 1));
-    const p = proj(d.order[d.idx]);
+    const st = stk(d.order[d.idx]);
     const last = d.idx === d.order.length - 1;
     const f = captureFocus(el);
     const stageScroll = $('.stage', el)?.scrollTop || 0;
-    const key = p.id;
-    const anim = key !== lastStageKey ? `enter-${stageDir}` : '';
-    const sameStage = key === lastStageKey;
-    lastStageKey = key;
+    const anim = st.id !== lastStageKey ? `enter-${stageDir}` : '';
+    const sameStage = st.id === lastStageKey;
+    lastStageKey = st.id;
+    let lastProj = null;
     el.classList.remove('hidden');
     el.innerHTML = `
       <div class="daily-top">
         <div class="timer" id="timer">${timerHTML()}</div>
-        <div class="daily-title"><div class="eyebrow">Daily · ${fmtDay(d.startedAt)}</div><h2>${d.idx + 1} de ${d.order.length}</h2></div>
-        <div class="dots">${d.order.map((id, i) => `<button class="dot ${i === d.idx ? 'on' : i < d.idx ? 'past' : ''}" data-act="daily-go" data-i="${i}" title="${esc(proj(id).title)}"></button>`).join('')}</div>
+        <div class="daily-title"><div class="eyebrow">Reunião · ${weekLabel(weekOf(d.startedAt))} · ${fmtDay(d.startedAt)}</div><h2>${d.idx + 1} de ${d.order.length}</h2></div>
+        <div class="dots">${d.order.map((id, i) => `<button class="dot ${i === d.idx ? 'on' : i < d.idx ? 'past' : ''}" data-act="meet-go" data-i="${i}" title="${esc(stk(id).title)}"></button>`).join('')}</div>
         <div class="spacer"></div>
-        <button class="btn ghost" data-act="daily-cancel">Descartar</button>
-        <button class="btn primary" data-act="daily-end">Encerrar daily</button>
+        <button class="btn ghost" data-act="meet-cancel">Descartar</button>
+        <button class="btn primary" data-act="meet-end">Encerrar reunião</button>
       </div>
       <div class="daily-body">
-        <nav class="queue" aria-label="Projetos da daily">${d.order.map((id, i) => { const q = proj(id); const n = openTasks(id).length;
-          return `<button class="q-item ${i === d.idx ? 'on' : i < d.idx ? 'past' : ''}" style="--paper:${q.color}" data-act="daily-go" data-i="${i}"><b>${esc(q.title)}</b><small>${colName(q.column)}${n ? ' · ' + plural(n, 'pendência', 'pendências') : ''}</small></button>`; }).join('')}</nav>
+        <nav class="queue" aria-label="Stickers da reunião">${d.order.map((id, i) => {
+          const q = stk(id); const n = openTasks(id).length;
+          const head = q.projectId !== lastProj ? `<div class="q-proj">${esc(projName(q.projectId))}</div>` : '';
+          lastProj = q.projectId;
+          return `${head}<button class="q-item ${i === d.idx ? 'on' : i < d.idx ? 'past' : ''}" style="--paper:${paperOf(q)}" data-act="meet-go" data-i="${i}"><b>${esc(q.title)}</b><small>${esc(ownerNames(q).join(', ') || 'sem responsável')}${n ? ' · ' + plural(n, 'pendência', 'pendências') : ''}</small></button>`;
+        }).join('')}</nav>
         <section class="stage">
-          <div class="stage-card ${anim}" style="--paper:${p.color}">
-            <div class="pin"></div>
-            <div class="stage-head"><h1>${esc(p.title)}</h1>${statusSeg(p)}${p.desc ? `<p class="desc">${esc(p.desc)}</p>` : ''}</div>
-            ${workHTML(p)}
+          <div class="stage-card ${anim}" style="--paper:${paperOf(st)}">
+            <div class="pin"></div><div class="stamp">${weekShort(st.week)}</div>
+            <div class="stage-head">
+              <div><div class="proj-label">${esc(projName(st.projectId))}</div><h1>${esc(st.title)}</h1></div>
+              ${statusSeg(st)}
+              ${st.desc ? `<p class="desc">${esc(st.desc)}</p>` : ''}
+            </div>
+            <div class="field resp-field"><span class="f-lbl">Responsáveis</span>${memberPicker('toggle-resp', st.owners, { label: '' })}</div>
+            ${workHTML(st)}
           </div>
           <div class="stage-nav">
-            <button class="btn" data-act="daily-prev" ${d.idx === 0 ? 'disabled' : ''}>← Anterior</button>
+            <button class="btn" data-act="meet-prev" ${d.idx === 0 ? 'disabled' : ''}>← Anterior</button>
             <span class="kbd-hint"><kbd>←</kbd> <kbd>→</kbd> pra navegar</span>
-            <button class="btn primary" data-act="${last ? 'daily-end' : 'daily-next'}">${last ? 'Finalizar e ver resumo ✓' : 'Próximo →'}</button>
+            <button class="btn primary" data-act="${last ? 'meet-end' : 'meet-next'}">${last ? 'Finalizar e ver resumo ✓' : 'Próximo →'}</button>
           </div>
         </section>
       </div>`;
+    el.querySelector('.stage-card').dataset.sid = st.id;
     if (sameStage) $('.stage', el).scrollTop = stageScroll;
     if (f) restoreFocus(el, f);
     else if (anim && !('ontouchstart' in window)) setTimeout(() => $('[data-in="note"]', el)?.focus({ preventScroll: true }), 50);
   }
-  function dailyGo(i) {
-    const d = S.activeDaily;
+  function meetGo(i) {
+    const d = S.activeMeeting;
     if (!d || i === d.idx || i < 0 || i >= d.order.length) return;
     stageDir = i > d.idx ? 'r' : 'l';
     d.idx = i;
     refresh();
   }
-  function endDaily() {
-    const d = S.activeDaily;
+  function endMeeting() {
+    const d = S.activeMeeting;
     if (!d) return;
     const end = now();
-    const rec = { id: uid(), startedAt: d.startedAt, endedAt: end, summary: buildSummary(d.startedAt, end, d.order) };
-    S.dailies.unshift(rec);
-    S.activeDaily = null;
+    const rec = { id: uid(), startedAt: d.startedAt, endedAt: end, week: weekOf(d.startedAt), summary: buildSummary(d.startedAt, end, d.order) };
+    S.meetings.unshift(rec);
+    S.activeMeeting = null;
     summaryId = rec.id;
     lastStageKey = '';
     refresh();
     confetti(innerWidth / 2, 110, 60);
   }
 
-  function buildSummary(from, to, order) {
+  /* ---------- resumo (reunião ou semana) ---------- */
+  function buildSummary(from, to, baseIds) {
     const inWin = (ts) => ts && ts >= from && ts <= to;
-    const ids = [...order];
-    const touch = (pid) => { if (!ids.includes(pid)) ids.push(pid); };
-    S.notes.forEach((n) => inWin(n.ts) && touch(n.projectId));
-    S.tasks.forEach((t) => (inWin(t.createdAt) || inWin(t.doneAt)) && touch(t.projectId));
+    const ids = [...baseIds];
+    const touch = (sid) => { if (!ids.includes(sid)) ids.push(sid); };
+    S.notes.forEach((n) => inWin(n.ts) && n.text !== 'Sticker criado' && touch(n.stickerId));
+    S.tasks.forEach((t) => (inWin(t.createdAt) || inWin(t.doneAt)) && touch(t.stickerId));
+    S.stickers.forEach((s) => inWin(s.doneAt) && touch(s.id));
     const who = (id) => member(id)?.name || 'Alguém';
-    const projects = ids.map(proj).filter(Boolean).map((p) => ({
-      id: p.id, title: p.title, color: p.color, column: p.column,
-      notes: S.notes.filter((n) => n.projectId === p.id && n.kind === 'note' && inWin(n.ts)).sort((a, b) => a.ts - b.ts).map((n) => ({ who: who(n.authorId), text: n.text })),
-      moves: S.notes.filter((n) => n.projectId === p.id && n.kind === 'event' && n.text.startsWith('Movido') && inWin(n.ts)).map((n) => n.text),
-      done: S.tasks.filter((t) => t.projectId === p.id && inWin(t.doneAt)).map((t) => ({ text: t.text, who: t.ownerId ? who(t.ownerId) : '' })),
-      created: S.tasks.filter((t) => t.projectId === p.id && inWin(t.createdAt) && !t.doneAt).map((t) => ({ text: t.text, who: t.ownerId ? who(t.ownerId) : '' })),
+    const items = ids.map(stk).filter(Boolean).map((s) => ({
+      id: s.id, title: s.title, projectId: s.projectId, project: projName(s.projectId), color: paperOf(s), column: s.column, week: s.week,
+      owners: ownerNames(s), ownerIds: [...s.owners],
+      delivered: inWin(s.doneAt),
+      notes: S.notes.filter((n) => n.stickerId === s.id && n.kind === 'note' && inWin(n.ts)).sort((a, b) => a.ts - b.ts).map((n) => ({ who: who(n.authorId), text: n.text })),
+      moves: S.notes.filter((n) => n.stickerId === s.id && n.kind === 'event' && n.text.startsWith('Movido') && inWin(n.ts)).map((n) => n.text),
+      done: S.tasks.filter((t) => t.stickerId === s.id && inWin(t.doneAt)).map((t) => ({ text: t.text, who: t.ownerId ? who(t.ownerId) : '' })),
+      created: S.tasks.filter((t) => t.stickerId === s.id && inWin(t.createdAt) && !t.doneAt).map((t) => ({ text: t.text, who: t.ownerId ? who(t.ownerId) : '' })),
+      open: openTasks(s.id).length,
     }));
-    const byOwner = {};
-    S.tasks.filter((t) => !t.doneAt && proj(t.projectId)).forEach((t) => {
-      const m = member(t.ownerId);
-      const k = m ? m.id : '_';
-      if (!byOwner[k]) byOwner[k] = { who: m ? m.name : 'Sem dono', color: m ? m.color : '#8e8e93', items: [] };
-      byOwner[k].items.push({ text: t.text, project: proj(t.projectId).title });
+    const groups = [];
+    items.sort((a, b) => a.project.localeCompare(b.project) || COL_RANK[a.column] - COL_RANK[b.column]).forEach((it) => {
+      let g = groups.find((x) => x.projectId === it.projectId);
+      if (!g) { g = { projectId: it.projectId, name: it.project, color: it.color, items: [] }; groups.push(g); }
+      g.items.push(it);
     });
-    const owners = Object.entries(byOwner).sort(([a], [b]) => (a === '_') - (b === '_')).map(([, v]) => v);
+    // Responsáveis: cada pessoa com os stickers que são dela
+    const owners = [];
+    S.members.forEach((m) => {
+      const mine = items.filter((it) => it.ownerIds.includes(m.id));
+      if (mine.length) owners.push({ who: m.name, color: m.color, items: mine.map((it) => ({ title: it.title, project: it.project, column: it.column })) });
+    });
+    const orphan = items.filter((it) => !it.ownerIds.length);
+    if (orphan.length) owners.push({ who: 'Sem responsável', color: '#8e8e93', items: orphan.map((it) => ({ title: it.title, project: it.project, column: it.column })) });
+    items.forEach((it) => { delete it.ownerIds; });
     return {
-      projects, owners,
+      groups, owners,
       totals: {
-        projects: order.filter((id) => proj(id)).length,
-        done: projects.reduce((s, p) => s + p.done.length, 0),
-        created: projects.reduce((s, p) => s + p.created.length, 0),
-        notes: projects.reduce((s, p) => s + p.notes.length, 0),
+        stickers: items.length,
+        delivered: items.filter((i) => i.delivered).length,
+        done: items.reduce((s, i) => s + i.done.length, 0),
+        created: items.reduce((s, i) => s + i.created.length, 0),
+        notes: items.reduce((s, i) => s + i.notes.length, 0),
       },
     };
   }
   const stat = (n, l) => `<div class="stat"><b>${n}</b><span>${l}</span></div>`;
-  function summaryHTML(rec) {
-    const s = rec.summary;
+  const colTag = (c) => `<span class="tag col-${c}">${colName(c)}</span>`;
+  function summaryHTML(s) {
     return `
-      <div class="stats">${stat(s.totals.projects, 'projetos na pauta')}${stat(s.totals.done, 'pendências resolvidas')}${stat(s.totals.created, 'novas pendências')}${stat(s.totals.notes, 'anotações')}</div>
-      <div class="sum-projects">${s.projects.map((p) => {
-        const quiet = !p.notes.length && !p.done.length && !p.created.length && !p.moves.length;
-        return `<div class="sum-proj" style="--paper:${p.color};--tilt:${(tiltOf(p.id) * 0.6).toFixed(2)}deg">
-          <div class="sum-proj-head"><h4>${esc(p.title)}</h4><span class="tag">${colName(p.column)}</span></div>
-          ${p.moves.length ? `<p class="sum-move">${p.moves.map(esc).join(' · ')}</p>` : ''}
-          ${p.notes.length ? `<ul>${p.notes.map((n) => `<li><b>${esc(n.who)}:</b> ${esc(n.text)}</li>`).join('')}</ul>` : ''}
-          ${p.done.length ? `<ul class="sum-done">${p.done.map((t) => `<li>✓ ${esc(t.text)}</li>`).join('')}</ul>` : ''}
-          ${p.created.length ? `<ul class="sum-new">${p.created.map((t) => `<li>＋ ${esc(t.text)}${t.who ? ` <small>(${esc(t.who)})</small>` : ''}</li>`).join('')}</ul>` : ''}
-          ${quiet ? '<p class="quiet">Sem novidades.</p>' : ''}
-        </div>`; }).join('')}</div>
-      ${s.owners.length ? `<div class="owners"><h3>Quem ficou com o quê</h3><div class="owner-grid">${s.owners.map((o) => `
+      <div class="stats">${stat(s.totals.stickers, 'stickers')}${stat(s.totals.delivered, 'entregues')}${stat(s.totals.done, 'pendências resolvidas')}${stat(s.totals.notes, 'anotações')}</div>
+      ${s.groups.length ? '' : '<p class="muted">Nada aconteceu aqui ainda.</p>'}
+      ${s.groups.map((g) => `<div class="sum-group">
+        <h3 class="sum-gtitle"><i style="--paper:${g.color}"></i>${esc(g.name)} <span class="muted">· ${plural(g.items.length, 'sticker', 'stickers')}</span></h3>
+        <div class="sum-projects">${g.items.map((it) => {
+          const quiet = !it.notes.length && !it.done.length && !it.created.length && !it.moves.length;
+          return `<div class="sum-proj" style="--paper:${it.color};--tilt:${(tiltOf(it.id) * 0.6).toFixed(2)}deg">
+            <div class="stamp">${weekShort(it.week)}</div>
+            <div class="sum-proj-head"><h4>${esc(it.title)}</h4></div>
+            <div class="sum-meta">${colTag(it.column)}<span class="sum-owners">👤 ${esc(it.owners.join(', ') || 'sem responsável')}</span></div>
+            ${it.moves.length ? `<p class="sum-move">${it.moves.map(esc).join(' · ')}</p>` : ''}
+            ${it.notes.length ? `<ul>${it.notes.map((n) => `<li><b>${esc(n.who)}:</b> ${esc(n.text)}</li>`).join('')}</ul>` : ''}
+            ${it.done.length ? `<ul class="sum-done">${it.done.map((t) => `<li>✓ ${esc(t.text)}</li>`).join('')}</ul>` : ''}
+            ${it.created.length ? `<ul class="sum-new">${it.created.map((t) => `<li>＋ ${esc(t.text)}${t.who ? ` <small>(${esc(t.who)})</small>` : ''}</li>`).join('')}</ul>` : ''}
+            ${quiet ? '<p class="quiet">Sem novidades.</p>' : ''}
+          </div>`; }).join('')}</div></div>`).join('')}
+      ${s.owners.length ? `<div class="owners"><h3>Responsáveis</h3><div class="owner-grid">${s.owners.map((o) => `
         <div class="owner"><div class="owner-head"><span class="av sm" style="--c:${o.color}">${esc(initials(o.who))}</span>${esc(o.who)} <span class="muted">· ${o.items.length}</span></div>
-        <ul>${o.items.map((i) => `<li>${esc(i.text)} <small>— ${esc(i.project)}</small></li>`).join('')}</ul></div>`).join('')}</div></div>` : ''}`;
+        <ul>${o.items.map((i) => `<li>${esc(i.title)} <small>— ${esc(i.project)} · ${colName(i.column)}</small></li>`).join('')}</ul></div>`).join('')}</div></div>` : ''}`;
   }
-  function summaryText(rec) {
-    const s = rec.summary;
-    const mins = Math.max(1, Math.round((rec.endedAt - rec.startedAt) / 60000));
-    const L = [`*Daily — ${fmtDay(rec.startedAt)}* (${mins} min)`,
-      `✅ ${s.totals.done} resolvidas · 🆕 ${s.totals.created} novas · 📝 ${s.totals.notes} anotações`, ''];
-    for (const p of s.projects) {
-      L.push(`*${p.title}* — ${colName(p.column)}`);
-      p.moves.forEach((m) => L.push(`  ↪ ${m}`));
-      p.notes.forEach((n) => L.push(`  • ${n.who}: ${n.text.replace(/\n/g, ' ')}`));
-      p.done.forEach((t) => L.push(`  ✅ ${t.text}`));
-      p.created.forEach((t) => L.push(`  🆕 ${t.text}${t.who ? ` (${t.who})` : ''}`));
-      if (!p.moves.length && !p.notes.length && !p.done.length && !p.created.length) L.push('  — sem novidades');
+  function summaryText(title, s) {
+    const L = [title, `🧺 ${s.totals.stickers} stickers · ✅ ${s.totals.delivered} entregues · ✔️ ${s.totals.done} pendências resolvidas · 📝 ${s.totals.notes} anotações`, ''];
+    for (const g of s.groups) {
+      L.push(`*${g.name}*`);
+      for (const it of g.items) {
+        L.push(`  ▸ ${it.title} — ${colName(it.column)} — ${it.owners.join(', ') || 'sem responsável'} (${weekShort(it.week)})`);
+        it.moves.forEach((m) => L.push(`      ↪ ${m}`));
+        it.notes.forEach((n) => L.push(`      • ${n.who}: ${n.text.replace(/\n/g, ' ')}`));
+        it.done.forEach((t) => L.push(`      ✅ ${t.text}`));
+        it.created.forEach((t) => L.push(`      🆕 ${t.text}${t.who ? ` (${t.who})` : ''}`));
+      }
       L.push('');
     }
     if (s.owners.length) {
-      L.push('*Pendências por pessoa*');
-      s.owners.forEach((o) => L.push(`  ${o.who}: ${o.items.map((i) => `${i.text} (${i.project})`).join('; ')}`));
+      L.push('*Responsáveis*');
+      s.owners.forEach((o) => L.push(`  ${o.who}: ${o.items.map((i) => `${i.title} (${colName(i.column)})`).join('; ')}`));
     }
     return L.join('\n').trim();
   }
@@ -610,71 +808,97 @@
       ta.remove();
     }
   }
+  function meetingTitle(rec) {
+    const mins = Math.max(1, Math.round((rec.endedAt - rec.startedAt) / 60000));
+    return `*Reunião — ${weekLabel(rec.week)} · ${fmtDay(rec.startedAt)}* (${mins} min)`;
+  }
   function renderSummaryScreen() {
     const el = $('#daily');
-    const rec = S.dailies.find((d) => d.id === summaryId);
+    const rec = S.meetings.find((d) => d.id === summaryId);
     if (!rec) { summaryId = null; renderDaily(); return; }
     const mins = Math.max(1, Math.round((rec.endedAt - rec.startedAt) / 60000));
     el.classList.remove('hidden');
     el.innerHTML = `
-      <div class="daily-top"><div class="daily-title"><div class="eyebrow">Daily encerrada · ${mins} min ${mins <= 15 ? '⚡️ no tempo!' : ''}</div></div>
-        <div class="spacer"></div><button class="btn" data-act="copy-daily" data-did="${rec.id}">📋 Copiar resumo</button>
+      <div class="daily-top"><div class="daily-title"><div class="eyebrow">Reunião encerrada · ${mins} min ${mins <= MEET_SECS / 60 ? '⚡️ no tempo!' : ''}</div></div>
+        <div class="spacer"></div><button class="btn" data-act="copy-meeting" data-did="${rec.id}">📋 Copiar resumo</button>
         <button class="btn primary" data-act="summary-close">Fechar</button></div>
       <div class="summary-wrap"><div class="summary-inner">
-        <h1>Resumo de ${relDay(rec.startedAt).toLowerCase() === 'hoje' ? 'hoje' : fmtDay(rec.startedAt)}</h1>
-        <p class="muted">Tudo que rolou nessa daily. Fica salvo no Histórico.</p>
-        ${summaryHTML(rec)}
+        <h1>Resumo da reunião</h1>
+        <p class="muted">${weekLabel(rec.week)} · ${fmtDay(rec.startedAt)}. Fica salvo no Histórico, dentro da semana.</p>
+        ${summaryHTML(rec.summary)}
       </div></div>`;
   }
 
-  /* ---------- histórico ---------- */
+  /* ---------- histórico por semana ---------- */
+  function weeksWithActivity() {
+    const set = new Set([thisWeek()]);
+    S.stickers.forEach((s) => { set.add(s.week); if (s.doneAt) set.add(weekOf(s.doneAt)); });
+    S.notes.forEach((n) => set.add(weekOf(n.ts)));
+    S.tasks.forEach((t) => { set.add(weekOf(t.createdAt)); if (t.doneAt) set.add(weekOf(t.doneAt)); });
+    S.meetings.forEach((m) => set.add(m.week));
+    return [...set].filter((k) => k <= thisWeek()).sort().reverse();
+  }
+  function weekSummary(k) {
+    return buildSummary(weekStart(k), weekEnd(k), S.stickers.filter((s) => s.week === k).map((s) => s.id));
+  }
   function renderHistory() {
     const el = $('#history');
-    const done = S.tasks.filter((t) => t.doneAt && proj(t.projectId)).sort((a, b) => b.doneAt - a.doneAt);
-    let lastDay = '';
-    const logHTML = done.map((t) => {
-      const k = dayKey(t.doneAt);
-      const head = k !== lastDay ? `<div class="log-day">${relDay(t.doneAt)}</div>` : '';
-      lastDay = k;
-      const p = proj(t.projectId);
-      return head + `<div class="log-item"><span>${esc(t.text)}</span><span class="ptag" style="--paper:${p.color}">${esc(p.title)}</span></div>`;
-    }).join('');
+    const weeks = weeksWithActivity();
+    if (!S.ui.histOpen) S.ui.histOpen = thisWeek();
     el.innerHTML = `<div class="hist-wrap">
-      <div class="hist-head"><h1>Histórico</h1><p class="muted">${plural(S.dailies.length, 'daily registrada', 'dailies registradas')}</p></div>
-      <div class="hist-grid">
-        <section><h3 class="sec-title">Dailies</h3>
-          ${S.dailies.length ? S.dailies.map((d, i) => {
-            const mins = Math.max(1, Math.round((d.endedAt - d.startedAt) / 60000));
-            const t = d.summary.totals;
-            return `<details class="hist-item glass" ${i === 0 ? 'open' : ''}>
-              <summary><span class="h-date">${relDay(d.startedAt)}${daysAgo(d.startedAt) < 2 ? ' · ' + fmtDay(d.startedAt) : ''}</span>
-              <span class="h-meta">${fmtTime(d.startedAt)} · ${mins} min · ✅ ${t.done} · 🆕 ${t.created} · 📝 ${t.notes}</span></summary>
-              <div class="hist-body">${summaryHTML(d)}
-                <div class="summary-actions"><button class="btn danger-ghost" data-act="del-daily" data-did="${d.id}">Apagar registro</button>
-                <button class="btn" data-act="copy-daily" data-did="${d.id}">📋 Copiar resumo</button></div></div>
-            </details>`; }).join('')
-          : '<div class="empty-state glass"><span class="big">☕️</span>Nenhuma daily ainda.<br>Clica em <b>Começar daily</b> lá em cima.</div>'}
-        </section>
-        <section><h3 class="sec-title">Tudo que foi resolvido</h3>
-          ${done.length ? `<div class="log glass">${logHTML}</div>` : '<div class="empty-state glass"><span class="big">🧺</span>Quando marcar pendências como feitas, elas aparecem aqui.</div>'}
-        </section>
-      </div></div>`;
+      <div class="hist-head"><h1>Histórico</h1><p class="muted">O que aconteceu em cada semana · ${plural(S.meetings.length, 'reunião registrada', 'reuniões registradas')}</p></div>
+      ${weeks.map((k) => {
+        const s = weekSummary(k);
+        const meets = S.meetings.filter((m) => m.week === k);
+        const t = s.totals;
+        return `<details class="hist-item glass" data-week="${k}" ${S.ui.histOpen === k ? 'open' : ''}>
+          <summary><span class="h-week">${weekShort(k)}</span><span class="h-date"><b>${weekLabel(k)}</b>${k === thisWeek() ? ' · semana atual' : ''}<small>${weekRange(k)}</small></span>
+            <span class="h-meta">🧺 ${t.stickers} · ✅ ${t.delivered} entregues · ✔️ ${t.done} · 📝 ${t.notes} · 🗣 ${meets.length}</span></summary>
+          <div class="hist-body">
+            ${summaryHTML(s)}
+            ${meets.length ? `<div class="owners"><h3>Reuniões da semana</h3><div class="meet-list">${meets.map((m) => {
+              const mins = Math.max(1, Math.round((m.endedAt - m.startedAt) / 60000));
+              return `<div class="meet-row"><span><b>${fmtDay(m.startedAt)}</b> · ${fmtTime(m.startedAt)} · ${mins} min · ${plural(m.summary.totals.stickers, 'sticker', 'stickers')}</span>
+                <span><button class="btn small" data-act="view-meeting" data-did="${m.id}">Ver</button>
+                <button class="btn small" data-act="copy-meeting" data-did="${m.id}">📋</button>
+                <button class="btn small danger-ghost" data-act="del-meeting" data-did="${m.id}" aria-label="Apagar">✕</button></span></div>`;
+            }).join('')}</div></div>` : ''}
+            <div class="summary-actions"><button class="btn" data-act="copy-week" data-week="${k}">📋 Copiar resumo da semana</button></div>
+          </div>
+        </details>`;
+      }).join('')}
+    </div>`;
   }
 
-  /* ---------- equipe ---------- */
-  function openTeam() {
+  /* ---------- cadastros (pessoas e projetos) ---------- */
+  function openRegistry() {
     const m = $('#modal');
-    m.innerHTML = `<div class="modal-card" role="dialog" aria-label="Equipe">
-      <h3>Equipe</h3><p>Quem participa da daily. Clica na bolinha pra trocar a cor.</p>
-      <div id="memberList">${S.members.map((mm) => `<div class="member-row" data-mid="${mm.id}">
-        <button class="av" style="--c:${mm.color}" data-act="member-color" data-mid="${mm.id}" aria-label="Trocar cor">${esc(initials(mm.name))}</button>
-        <input value="${esc(mm.name)}" data-member="${mm.id}" placeholder="Nome">
-        <button class="x" style="opacity:.7" data-act="member-del" data-mid="${mm.id}" aria-label="Remover">✕</button></div>`).join('')}</div>
-      <div class="modal-actions"><button class="btn" data-act="member-add">＋ Pessoa</button><button class="btn primary" data-act="modal-close">Pronto</button></div>
+    const used = (pid) => S.stickers.filter((s) => s.projectId === pid).length;
+    m.innerHTML = `<div class="modal-card wide" role="dialog" aria-label="Pessoas e projetos">
+      <h3>Pessoas e projetos</h3>
+      <p>Os pré-prontos vêm do <code>config.js</code>. Aqui dá pra ajustar só neste navegador. Clica na bolinha pra trocar a cor.</p>
+      <div class="reg-grid">
+        <section><h4 class="sec-title">Pessoas</h4>
+          ${S.members.map((mm) => `<div class="member-row">
+            <button class="av" style="--c:${mm.color}" data-act="member-color" data-mid="${mm.id}" aria-label="Trocar cor">${esc(initials(mm.name))}</button>
+            <input value="${esc(mm.name)}" data-member="${mm.id}" placeholder="Nome">
+            <button class="x" style="opacity:.7" data-act="member-del" data-mid="${mm.id}" aria-label="Remover">✕</button></div>`).join('')}
+          <button class="btn small" data-act="member-add">＋ Pessoa</button>
+        </section>
+        <section><h4 class="sec-title">Projetos</h4>
+          ${S.projects.map((p) => `<div class="member-row">
+            <button class="paper-dot" style="--paper:${p.color}" data-act="project-color" data-prid="${p.id}" aria-label="Trocar cor"></button>
+            <input value="${esc(p.name)}" data-projname="${p.id}" placeholder="Nome do projeto">
+            <span class="muted small-n" title="stickers">${used(p.id) || ''}</span>
+            <button class="x" style="opacity:.7" data-act="project-del" data-prid="${p.id}" aria-label="Remover">✕</button></div>`).join('')}
+          <button class="btn small" data-act="project-add">＋ Projeto</button>
+        </section>
+      </div>
+      <div class="modal-actions"><span></span><button class="btn primary" data-act="modal-close">Pronto</button></div>
     </div>`;
     m.classList.add('open');
   }
-  function closeModal() { $('#modal').classList.remove('open'); refresh(); }
+  function closeModal() { newDraft = null; $('#modal').classList.remove('open'); refresh(); }
 
   /* ---------- refresh geral ---------- */
   let boardT;
@@ -690,51 +914,32 @@
     $$('#tabs button').forEach((b) => b.classList.toggle('on', b.dataset.view === v));
     $('#board').classList.toggle('hidden', v !== 'board');
     $('#history').classList.toggle('hidden', v !== 'history');
-    if (v === 'history') renderHistory(); else { renderBoard(); }
-  }
-  function newProject() {
-    const color = PAPERS[S.projects.length % PAPERS.length];
-    const p = { id: uid(), title: '', desc: '', column: 'andamento', color, order: projectsIn('andamento').length, createdAt: now() };
-    S.projects.push(p);
-    logEvent(p.id, 'Projeto criado');
-    if (view !== 'board') setView('board');
-    refresh();
-    const c = $(`#board .card[data-id="${p.id}"]`);
-    if (c) c.closest('.line-scroll').scrollLeft = 99999;
-    openProject(p.id);
-    setTimeout(() => $('#sheet .title-in')?.focus(), 380);
+    if (v === 'history') { renderHistory(); renderFilterbar(); } else renderBoard();
   }
 
   /* ---------- ações ---------- */
-  function addTask(pid, root) {
+  function addTask(sid, root) {
     const inp = $('[data-in="task"]', root);
     const text = inp.value.trim();
     if (!text) { inp.focus(); return; }
-    S.tasks.push({ id: uid(), projectId: pid, text, ownerId: S.ui.owner || null, createdAt: now(), doneAt: null });
-    delete drafts[pid + ':task'];
+    S.tasks.push({ id: uid(), stickerId: sid, text, ownerId: S.ui.owner || null, createdAt: now(), doneAt: null });
+    delete drafts[sid + ':task'];
     inp.value = '';
     inp.focus();
     refresh();
   }
-  function addNote(pid, root) {
+  function addNote(sid, root) {
     const inp = $('[data-in="note"]', root);
     const text = inp.value.trim();
     if (!text) return;
-    S.notes.push({ id: uid(), projectId: pid, kind: 'note', authorId: S.ui.speaker, text, ts: now() });
-    delete drafts[pid + ':note'];
+    S.notes.push({ id: uid(), stickerId: sid, kind: 'note', authorId: S.ui.speaker, text, ts: now() });
+    delete drafts[sid + ':note'];
     inp.value = '';
     inp.focus();
     refresh();
   }
-  function setColumn(pid, col, fromEl) {
-    const p = proj(pid);
-    if (!p || p.column === col) return;
-    p.column = col;
-    p.order = projectsIn(col).filter((q) => q.id !== pid).length;
-    logEvent(pid, `Movido para “${colName(col)}”`);
-    refresh();
-    if (col === 'entregue' && fromEl) { const r = fromEl.getBoundingClientRect(); confetti(r.left + r.width / 2, r.top); }
-  }
+  const toggleIn = (arr, id) => (arr.includes(id) ? arr.filter((x) => x !== id) : [...arr, id]);
+  const stepWeek = (wk, n) => (n === 'now' ? thisWeek() : shiftWeek(wk, +n));
 
   document.addEventListener('click', (e) => {
     const menu = $('#menu');
@@ -743,62 +948,86 @@
     if (!b) return;
     const act = b.dataset.act;
     const root = b.closest('.work');
-    const pid = b.dataset.pid || root?.dataset.pid;
+    const sid = b.dataset.sid || root?.dataset.sid || b.closest('[data-sid]')?.dataset.sid || openId;
     const id = b.dataset.id;
+    const st = stk(sid);
     switch (act) {
       case 'close-sheet': closeSheet(); break;
-      case 'set-col': setColumn(pid, b.dataset.col, b); break;
-      case 'set-color': { const p = proj(pid); p.color = b.dataset.color; refresh(); break; }
-      case 'del-project': {
-        const p = proj(pid);
-        if (!confirm(`Apagar o projeto “${p.title || 'Sem nome'}” e todo o histórico dele?`)) break;
-        S.projects = S.projects.filter((q) => q.id !== pid);
-        S.tasks = S.tasks.filter((t) => t.projectId !== pid);
-        S.notes = S.notes.filter((n) => n.projectId !== pid);
-        closeSheet(); refresh(); toast('Projeto apagado');
+      case 'set-col':
+        if (st && moveTo(st, b.dataset.col)) {
+          st.order = S.stickers.filter((x) => x.column === st.column).length;
+          refresh();
+          if (st.column === 'entregue') { const r = b.getBoundingClientRect(); confetti(r.left + r.width / 2, r.top); }
+        }
+        break;
+      case 'set-project': if (st) { st.projectId = b.dataset.prid; S.ui.lastProject = st.projectId; refresh(); } break;
+      case 'toggle-resp': {
+        const target = b.closest('.stage-card') ? stk(b.closest('.stage-card').dataset.sid) : st;
+        if (target) { target.owners = toggleIn(target.owners, b.dataset.mid); refresh(); }
         break;
       }
-      case 'add-task': addTask(pid, root); break;
+      case 'sticker-week': if (st) { st.week = stepWeek(st.week, b.dataset.n); refresh(); } break;
+      case 'del-sticker': {
+        if (!st || !confirm(`Apagar o sticker “${st.title || 'Sem título'}” e todo o histórico dele?`)) break;
+        S.stickers = S.stickers.filter((q) => q.id !== st.id);
+        S.tasks = S.tasks.filter((t) => t.stickerId !== st.id);
+        S.notes = S.notes.filter((n) => n.stickerId !== st.id);
+        closeSheet(); refresh(); toast('Sticker apagado');
+        break;
+      }
+      case 'week-shift': S.ui.week = shiftWeek(S.ui.week, +b.dataset.n); $('#board').classList.add('intro'); refresh(); setTimeout(() => $('#board').classList.remove('intro'), 1200); break;
+      case 'week-now': S.ui.week = thisWeek(); refresh(); break;
+      case 'week-all': S.ui.week = S.ui.week === 'all' ? thisWeek() : 'all'; refresh(); break;
+      case 'add-task': addTask(sid, root); break;
       case 'toggle-task': {
         const t = S.tasks.find((x) => x.id === id);
         if (!t) break;
-        if (t.doneAt) { t.doneAt = null; logEvent(t.projectId, `Reaberta: “${t.text}”`); refresh(); break; }
-        const li = b.closest('.task');
-        li.classList.add('completing');
+        if (t.doneAt) { t.doneAt = null; logEvent(t.stickerId, `Reaberta: “${t.text}”`); refresh(); break; }
+        b.closest('.task').classList.add('completing');
         const r = b.getBoundingClientRect();
         confetti(r.left + 10, r.top + 10, 14);
         setTimeout(() => {
           t.doneAt = now();
           const who = member(t.ownerId);
-          logEvent(t.projectId, `✓ ${who ? who.name + ' resolveu' : 'Resolvida'}: “${t.text}”`);
+          logEvent(t.stickerId, `✓ ${who ? who.name + ' resolveu' : 'Resolvida'}: “${t.text}”`);
           refresh();
         }, 560);
         break;
       }
       case 'del-task': S.tasks = S.tasks.filter((t) => t.id !== id); refresh(); break;
-      case 'add-note': addNote(pid, root); break;
+      case 'add-note': addNote(sid, root); break;
       case 'del-note': S.notes = S.notes.filter((n) => n.id !== id); refresh(); break;
       case 'owner': S.ui.owner = b.dataset.mid || null; refresh(); break;
       case 'speaker': S.ui.speaker = b.dataset.mid; refresh(); break;
-      case 'daily-go': dailyGo(+b.dataset.i); break;
-      case 'daily-prev': dailyGo(S.activeDaily.idx - 1); break;
-      case 'daily-next': dailyGo(S.activeDaily.idx + 1); break;
-      case 'daily-end': endDaily(); break;
-      case 'daily-cancel':
-        if (confirm('Descartar essa daily? (as anotações e pendências continuam salvas nos projetos)')) { S.activeDaily = null; lastStageKey = ''; refresh(); }
+
+      case 'new-project': newDraft.title = $('#newTitle').value; newDraft.projectId = b.dataset.prid; renderNewModal(); break;
+      case 'new-resp': newDraft.title = $('#newTitle').value; newDraft.owners = toggleIn(newDraft.owners, b.dataset.mid); renderNewModal(); break;
+      case 'new-week': newDraft.title = $('#newTitle').value; newDraft.week = stepWeek(newDraft.week, b.dataset.n); renderNewModal(); break;
+      case 'new-col': newDraft.title = $('#newTitle').value; newDraft.column = b.dataset.col; renderNewModal(); break;
+      case 'new-create': createFromDraft(); break;
+
+      case 'meet-go': meetGo(+b.dataset.i); break;
+      case 'meet-prev': meetGo(S.activeMeeting.idx - 1); break;
+      case 'meet-next': meetGo(S.activeMeeting.idx + 1); break;
+      case 'meet-end': endMeeting(); break;
+      case 'meet-cancel':
+        if (confirm('Descartar essa reunião? (as anotações e pendências continuam salvas nos stickers)')) { S.activeMeeting = null; lastStageKey = ''; refresh(); }
         break;
       case 'summary-close': summaryId = null; refresh(); break;
-      case 'copy-daily': { const rec = S.dailies.find((d) => d.id === b.dataset.did); if (rec) copyText(summaryText(rec)); break; }
-      case 'del-daily':
-        if (confirm('Apagar esse registro de daily?')) { S.dailies = S.dailies.filter((d) => d.id !== b.dataset.did); refresh(); }
+      case 'view-meeting': summaryId = b.dataset.did; renderDaily(); break;
+      case 'copy-meeting': { const rec = S.meetings.find((d) => d.id === b.dataset.did); if (rec) copyText(summaryText(meetingTitle(rec), rec.summary)); break; }
+      case 'del-meeting':
+        if (confirm('Apagar o registro dessa reunião?')) { S.meetings = S.meetings.filter((d) => d.id !== b.dataset.did); refresh(); }
         break;
-      case 'team': menu.classList.remove('open'); openTeam(); break;
+      case 'copy-week': { const k = b.dataset.week; copyText(summaryText(`*${weekLabel(k)}* (${weekRange(k)})`, weekSummary(k))); break; }
+
+      case 'registry': menu.classList.remove('open'); openRegistry(); break;
       case 'export': {
         menu.classList.remove('open');
         const blob = new Blob([JSON.stringify(S, null, 2)], { type: 'application/json' });
         const a = document.createElement('a');
         a.href = URL.createObjectURL(blob);
-        a.download = `varal-backup-${new Date().toISOString().slice(0, 10)}.json`;
+        a.download = `varal-backup-${thisWeek()}.json`;
         a.click();
         setTimeout(() => URL.revokeObjectURL(a.href), 1000);
         toast('Backup baixado 💾');
@@ -807,51 +1036,79 @@
       case 'import': menu.classList.remove('open'); $('#importFile').click(); break;
       case 'reset':
         menu.classList.remove('open');
-        if (confirm('Apagar TUDO (projetos, pendências, histórico)? Não dá pra desfazer.')) {
-          const members = S.members; S = emptyState(); S.members = members; S.ui.speaker = members[0].id;
+        if (confirm('Apagar todos os stickers, pendências, anotações e histórico? (pessoas e projetos ficam) Não dá pra desfazer.')) {
+          S.stickers = []; S.tasks = []; S.notes = []; S.meetings = []; S.activeMeeting = null;
           closeSheet(); summaryId = null; refresh(); toast('Tudo limpo. Bora começar 🧺');
         }
         break;
-      case 'member-add': {
+      case 'member-add':
         S.members.push({ id: uid(), name: '', color: MCOLORS[S.members.length % MCOLORS.length] });
-        save(); openTeam(); setTimeout(() => $$('#memberList input').pop()?.focus(), 30);
+        save(); openRegistry(); setTimeout(() => $$('[data-member]').pop()?.focus(), 30);
         break;
-      }
       case 'member-del': {
         if (S.members.length <= 1) { toast('Precisa ter pelo menos uma pessoa'); break; }
-        S.members = S.members.filter((m) => m.id !== b.dataset.mid);
-        S = normalize(S); save(); openTeam();
+        const mid = b.dataset.mid;
+        S.members = S.members.filter((m) => m.id !== mid);
+        if (mid.startsWith('cfg-')) S.removed.push(mid);
+        S.stickers.forEach((s) => { s.owners = s.owners.filter((o) => o !== mid); });
+        S = normalize(S); save(); openRegistry();
         break;
       }
       case 'member-color': {
         const m = member(b.dataset.mid);
         m.color = MCOLORS[(MCOLORS.indexOf(m.color) + 1) % MCOLORS.length];
-        save(); openTeam();
+        save(); openRegistry();
+        break;
+      }
+      case 'project-add':
+        S.projects.push({ id: uid(), name: '', color: PAPERS[S.projects.length % PAPERS.length] });
+        save(); openRegistry(); setTimeout(() => $$('[data-projname]').pop()?.focus(), 30);
+        break;
+      case 'project-del': {
+        const pid = b.dataset.prid;
+        const n = S.stickers.filter((s) => s.projectId === pid).length;
+        if (S.projects.length <= 1) { toast('Precisa ter pelo menos um projeto'); break; }
+        if (n && !confirm(`Esse projeto tem ${plural(n, 'sticker', 'stickers')}. Remover mesmo assim? (os stickers ficam “Sem projeto”)`)) break;
+        S.projects = S.projects.filter((p) => p.id !== pid);
+        if (pid.startsWith('cfg-')) S.removed.push(pid);
+        S = normalize(S); save(); openRegistry();
+        break;
+      }
+      case 'project-color': {
+        const p = project(b.dataset.prid);
+        p.color = PAPERS[(PAPERS.indexOf(p.color) + 1) % PAPERS.length];
+        save(); openRegistry();
         break;
       }
       case 'modal-close': closeModal(); break;
     }
   });
 
+  document.addEventListener('change', (e) => {
+    const t = e.target;
+    if (t.dataset.filter) { S.ui[t.dataset.filter] = t.value; refresh(); }
+  });
   document.addEventListener('input', (e) => {
     const t = e.target;
-    if (t.dataset.in) { const pid = t.closest('.work')?.dataset.pid; if (pid) drafts[pid + ':' + t.dataset.in] = t.value; return; }
+    if (t.dataset.in) { const sid = t.closest('.work')?.dataset.sid; if (sid) drafts[sid + ':' + t.dataset.in] = t.value; return; }
     if (t.dataset.field) {
-      const p = proj(t.dataset.pid);
-      if (!p) return;
-      p[t.dataset.field] = t.value;
+      const st = stk(t.dataset.sid);
+      if (!st) return;
+      st[t.dataset.field] = t.value;
       save();
       clearTimeout(boardT); boardT = setTimeout(renderBoard, 250);
       return;
     }
     if (t.dataset.member) {
       const m = member(t.dataset.member);
-      if (m) { m.name = t.value; save(); const av = t.parentNode.querySelector('.av'); av.textContent = initials(t.value || '?'); }
+      if (m) { m.name = t.value; save(); t.parentNode.querySelector('.av').textContent = initials(t.value || '?'); }
     }
+    if (t.dataset.projname) { const p = project(t.dataset.projname); if (p) { p.name = t.value; save(); } }
   });
   document.addEventListener('focusout', (e) => {
     const t = e.target;
     if (t.dataset.member) { const m = member(t.dataset.member); if (m && !m.name.trim()) { m.name = 'Sem nome'; t.value = m.name; save(); } }
+    if (t.dataset.projname) { const p = project(t.dataset.projname); if (p && !p.name.trim()) { p.name = 'Sem nome'; t.value = p.name; save(); } }
     if (t.classList.contains('t-text') && t.isContentEditable) {
       t.contentEditable = 'false';
       const task = S.tasks.find((x) => x.id === t.dataset.id);
@@ -868,6 +1125,7 @@
   });
   document.addEventListener('toggle', (e) => {
     if (e.target.classList?.contains('done-list')) S.ui.showDone = e.target.open;
+    if (e.target.classList?.contains('hist-item') && e.target.open) S.ui.histOpen = e.target.dataset.week;
   }, true);
 
   document.addEventListener('keydown', (e) => {
@@ -878,10 +1136,11 @@
       if (e.key === 'Escape') { const task = S.tasks.find((x) => x.id === t.dataset.id); t.textContent = task?.text || ''; t.blur(); }
       return;
     }
+    if (e.key === 'Enter' && t.id === 'newTitle') { e.preventDefault(); createFromDraft(); return; }
     if (e.key === 'Enter' && !e.shiftKey && t.dataset?.in) {
       e.preventDefault();
       const root = t.closest('.work');
-      if (t.dataset.in === 'task') addTask(root.dataset.pid, root); else addNote(root.dataset.pid, root);
+      if (t.dataset.in === 'task') addTask(root.dataset.sid, root); else addNote(root.dataset.sid, root);
       return;
     }
     if (e.key === 'Enter' && t.dataset?.field === 'title') { e.preventDefault(); $('[data-in="task"]', $('#sheet'))?.focus(); return; }
@@ -889,17 +1148,17 @@
       if ($('#modal').classList.contains('open')) { closeModal(); return; }
       if (isTyping()) { document.activeElement.blur(); return; }
       if (openId) { closeSheet(); return; }
-      if (summaryId && !S.activeDaily) { summaryId = null; refresh(); return; }
+      if (summaryId && !S.activeMeeting) { summaryId = null; refresh(); return; }
       return;
     }
     if (isTyping() || $('#modal').classList.contains('open')) return;
-    if (S.activeDaily) {
-      if (e.key === 'ArrowRight') { e.preventDefault(); dailyGo(S.activeDaily.idx + 1); }
-      if (e.key === 'ArrowLeft') { e.preventDefault(); dailyGo(S.activeDaily.idx - 1); }
+    if (S.activeMeeting) {
+      if (e.key === 'ArrowRight') { e.preventDefault(); meetGo(S.activeMeeting.idx + 1); }
+      if (e.key === 'ArrowLeft') { e.preventDefault(); meetGo(S.activeMeeting.idx - 1); }
       return;
     }
-    if ((e.key === 'n' || e.key === 'N') && !e.metaKey && !e.ctrlKey && !openId) { e.preventDefault(); newProject(); }
-    if (e.key === 'Enter' && t.classList?.contains('card')) openProject(t.dataset.id);
+    if ((e.key === 'n' || e.key === 'N') && !e.metaKey && !e.ctrlKey && !openId) { e.preventDefault(); newSticker(); }
+    if (e.key === 'Enter' && t.classList?.contains('card')) openSticker(t.dataset.id);
   });
 
   $('#board').addEventListener('pointerdown', onPointerDown);
@@ -907,13 +1166,12 @@
   window.addEventListener('pointerup', onPointerUp);
   window.addEventListener('pointercancel', onPointerUp);
   window.addEventListener('resize', () => $$('#board .line-track').forEach(layoutSag));
-  $('#board').addEventListener('scroll', () => {}, { passive: true });
 
   $('#scrim').addEventListener('click', closeSheet);
   $('#modal').addEventListener('click', (e) => { if (e.target.id === 'modal') closeModal(); });
   $('#btnMenu').addEventListener('click', () => $('#menu').classList.toggle('open'));
-  $('#btnNew').addEventListener('click', newProject);
-  $('#btnDaily').addEventListener('click', startDaily);
+  $('#btnNew').addEventListener('click', newSticker);
+  $('#btnMeet').addEventListener('click', startMeeting);
   $('#tabs').addEventListener('click', (e) => { const b = e.target.closest('[data-view]'); if (b) setView(b.dataset.view); });
   $('#importFile').addEventListener('change', (e) => {
     const f = e.target.files[0];
@@ -923,7 +1181,7 @@
     r.onload = () => {
       try {
         const data = JSON.parse(r.result);
-        if (!Array.isArray(data.projects)) throw new Error('formato');
+        if (!Array.isArray(data.stickers)) throw new Error('formato');
         if (!confirm('Substituir tudo pelos dados desse backup?')) return;
         S = normalize(data); closeSheet(); summaryId = null; refresh(); toast('Backup importado ✓');
       } catch (err) { toast('Esse arquivo não parece um backup do Varal'); }
@@ -931,12 +1189,19 @@
     r.readAsText(f);
   });
 
-  // relógio da daily
-  setInterval(() => { if (S.activeDaily) { const t = $('#timer'); if (t) { t.innerHTML = timerHTML(); t.classList.toggle('over', now() - S.activeDaily.startedAt > DAILY_SECS * 1000); } } }, 1000);
+  // relógio da reunião
+  setInterval(() => {
+    if (!S.activeMeeting) return;
+    const t = $('#timer');
+    if (t) { t.innerHTML = timerHTML(); t.classList.toggle('over', now() - S.activeMeeting.startedAt > MEET_SECS * 1000); }
+  }, 1000);
 
-  $('#today').textContent = fmtDay(now());
+  $('#today').textContent = `${weekLabel(thisWeek())} · ${fmtDay(now())}`;
   renderBoard();
   renderDaily();
   setTimeout(() => $('#board').classList.remove('intro'), 1600);
-  if (S.seeded) { delete S.seeded; save(); setTimeout(() => toast('Uns projetos de exemplo pra você brincar. Renomeia a equipe em ⋯'), 900); }
+  if (S.firstRun) {
+    delete S.firstRun; save();
+    setTimeout(() => toast('Uns stickers de exemplo pra brincar. Limpa em ⋯ quando quiser.'), 900);
+  }
 })();
