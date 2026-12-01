@@ -3,52 +3,45 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-  <title>Varal · Semana</title>
-  <meta name="theme-color" content="#f3eef8">
-  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Cpath d='M4 14 Q32 30 60 14' stroke='%23a7804f' stroke-width='3' fill='none'/%3E%3Crect x='14' y='22' width='36' height='34' rx='3' fill='%23fff2a8' transform='rotate(-4 32 22)'/%3E%3Crect x='29' y='12' width='6' height='16' rx='1.5' fill='%23c8925a'/%3E%3C/svg%3E">
+  <title>Pulse · Acompanhamento semanal</title>
+  <meta name="theme-color" content="#f6f6f8">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%232563eb'/%3E%3Crect x='7' y='8' width='4' height='16' rx='2' fill='white'/%3E%3Crect x='14' y='8' width='4' height='10' rx='2' fill='white' opacity='.85'/%3E%3Crect x='21' y='8' width='4' height='13' rx='2' fill='white' opacity='.7'/%3E%3C/svg%3E">
   <link rel="stylesheet" href="styles.css">
 </head>
 <body>
-  <header class="toolbar glass">
-    <div class="traffic" aria-hidden="true"><span></span><span></span><span></span></div>
-    <div class="brand">
-      <strong>Varal</strong>
-      <span id="today"></span>
-    </div>
-    <nav class="seg" id="tabs" aria-label="Visões">
-      <button data-view="board" class="on">Quadro</button>
-      <button data-view="projects">Pastas</button>
-      <button data-view="history">Histórico</button>
-    </nav>
-    <div class="spacer"></div>
-    <div class="menu-wrap">
-      <button class="btn icon" id="btnMenu" aria-label="Mais opções" title="Mais opções">
-        <svg viewBox="0 0 24 24" width="18" height="18"><circle cx="5" cy="12" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="19" cy="12" r="1.8"/></svg>
-      </button>
-      <div class="menu glass" id="menu" role="menu">
-        <button data-act="registry">👥 Pessoas e projetos</button>
-        <button data-act="export">⬇️ Exportar backup</button>
-        <button data-act="import">⬆️ Importar backup</button>
-        <hr>
-        <button data-act="reset" class="danger">Apagar stickers e histórico</button>
+  <div class="app">
+    <aside class="sidebar" id="sidebar">
+      <div class="brand">
+        <div class="logo" aria-hidden="true"><i></i><i></i><i></i></div>
+        <div class="brand-txt"><strong>Pulse</strong><span>Acompanhamento semanal</span></div>
       </div>
+      <nav class="nav" id="tabs" aria-label="Navegação"></nav>
+      <div class="side-scroll" id="sideFilters"></div>
+      <div class="side-foot">
+        <button class="side-item" data-act="registry" id="btnRegistry"></button>
+        <div class="menu-wrap">
+          <button class="side-item" data-act="menu-toggle" id="btnMenu"></button>
+          <div class="menu" id="menu" role="menu">
+            <button data-act="export" id="mExport"></button>
+            <button data-act="import" id="mImport"></button>
+            <hr>
+            <button data-act="reset" class="danger">Excluir cards e histórico</button>
+          </div>
+        </div>
+      </div>
+    </aside>
+
+    <div class="main">
+      <header class="topbar" id="topbar"></header>
+      <main id="board" class="view intro"></main>
+      <main id="projects" class="view hidden"></main>
+      <main id="history" class="view hidden"></main>
     </div>
-    <button class="btn" id="btnNew" title="Novo sticker (N)">＋ Sticker</button>
-    <button class="btn primary" id="btnMeet">
-      <svg viewBox="0 0 24 24" width="14" height="14"><path d="M7 4.5v15l12-7.5z" fill="currentColor"/></svg>
-      Começar reunião
-    </button>
-  </header>
-
-  <div class="filterbar" id="filterbar"></div>
-
-  <main id="board" class="view intro"></main>
-  <main id="projects" class="view hidden"></main>
-  <main id="history" class="view hidden"></main>
+  </div>
 
   <div id="scrim"></div>
-  <aside id="sheet" class="sheet glass" aria-label="Detalhes do sticker"></aside>
-  <div id="daily" class="daily hidden"></div>
+  <aside id="sheet" class="sheet" aria-label="Detalhes do card"></aside>
+  <div id="daily" class="meeting hidden"></div>
   <div id="modal" class="modal"></div>
   <div id="toast" role="status"></div>
   <input type="file" id="importFile" accept="application/json,.json" hidden>

@@ -1,4 +1,4 @@
-"""Servidor local do Varal.
+"""Servidor local do Pulse.
 
 Serve a página e guarda os dados em dados/varal.json (com backup diário em dados/backups/).
 Só usa a biblioteca padrão do Python.
@@ -83,7 +83,7 @@ def write_state():
 
 
 class Handler(BaseHTTPRequestHandler):
-    server_version = "Varal/1.0"
+    server_version = "Pulse/1.0"
 
     def log_message(self, fmt, *args):  # silencioso, a não ser erros
         pass
@@ -161,7 +161,7 @@ def main():
             stream.reconfigure(encoding="utf-8", errors="replace")
         except Exception:
             pass
-    ap = argparse.ArgumentParser(description="Servidor do Varal")
+    ap = argparse.ArgumentParser(description="Servidor do Pulse")
     ap.add_argument("--porta", type=int, default=8765)
     ap.add_argument("--rede", action="store_true", help="aceita acesso de outros computadores da rede")
     ap.add_argument("--sem-navegador", action="store_true", help="não abre o navegador sozinho")
@@ -182,7 +182,7 @@ def main():
 
     url = f"http://localhost:{port}"
     print()
-    print("  🧺  Varal rodando!")
+    print("  Pulse rodando!")
     print(f"      Neste computador:  {url}")
     if args.rede:
         ip = lan_ip()
@@ -198,7 +198,7 @@ def main():
     try:
         httpd.serve_forever()
     except KeyboardInterrupt:
-        print("\n  Até mais! 👋")
+        print("\n  Servidor encerrado.")
     finally:
         httpd.server_close()
 

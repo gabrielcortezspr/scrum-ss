@@ -1,7 +1,8 @@
-/* ============ Varal · Semana ============
- * Stickers de trabalho pendurados em varais, organizados por semana do ano (Week 49, Week 50…).
- * Cada sticker: projeto (cadastrado), responsáveis (cadastrados) e semana.
- * Pessoas e projetos pré-prontos vêm do config.js. Dados ficam no navegador (localStorage).
+/* ============ Pulse · Acompanhamento semanal ============
+ * Kanban de cards por semana ISO (Week 49…), com projeto e responsáveis cadastrados,
+ * reunião rápida cronometrada, linha do tempo por projeto e histórico semanal.
+ * Pessoas e projetos pré-cadastrados vêm do config.js.
+ * Com o server.py os dados ficam em dados/varal.json; abrindo o HTML direto, no navegador.
  */
 'use strict';
 (() => {
@@ -10,16 +11,46 @@
   const CFG = window.VARAL_CONFIG || {};
   const MEET_SECS = Math.max(1, +CFG.minutosReuniao || 15) * 60;
   const COLUMNS = [
-    { id: 'fila', name: 'Na fila', hint: 'ainda não começou' },
-    { id: 'andamento', name: 'Em andamento', hint: 'mão na massa' },
-    { id: 'travado', name: 'Travado', hint: 'esperando alguém ou algo' },
-    { id: 'entregue', name: 'Entregue', hint: 'pronto, já era 🎉' },
+    { id: 'fila', name: 'A fazer', color: '#8a8a96' },
+    { id: 'andamento', name: 'Em andamento', color: '#2563eb' },
+    { id: 'travado', name: 'Bloqueado', color: '#d97706' },
+    { id: 'entregue', name: 'Concluído', color: '#16a34a' },
   ];
   const COL_RANK = { andamento: 0, travado: 1, fila: 2, entregue: 3 };
-  const PAPER_NAMES = { amarelo: '#fff2a8', rosa: '#ffd6cc', azul: '#d4ecff', verde: '#d9f2d0', lilas: '#e7dbff', lilás: '#e7dbff', laranja: '#ffe2b0', bege: '#f5f1e8' };
-  const PAPERS = Object.values(PAPER_NAMES).filter((v, i, a) => a.indexOf(v) === i);
-  const PERSON_NAMES = { azul: '#0a84ff', rosa: '#ff375f', verde: '#30b158', laranja: '#ff9f0a', roxo: '#bf5af2', ciano: '#40c8e0', marrom: '#ac8e68' };
-  const MCOLORS = Object.values(PERSON_NAMES);
+  const PROJECT_NAMES = {
+    azul: '#2563eb', roxo: '#7c3aed', lilas: '#7c3aed', verde: '#059669', amarelo: '#ca8a04', laranja: '#ea580c',
+    rosa: '#db2777', ciano: '#0891b2', cinza: '#64748b', bege: '#78716c', vermelho: '#dc2626', indigo: '#4f46e5',
+  };
+  const PCOLORS = ['#2563eb', '#7c3aed', '#059669', '#ca8a04', '#ea580c', '#db2777', '#0891b2', '#64748b', '#dc2626', '#4f46e5'];
+  // cores antigas (papel pastel) → cores atuais
+  const LEGACY = { '#fff2a8': '#ca8a04', '#ffd6cc': '#db2777', '#d4ecff': '#2563eb', '#d9f2d0': '#059669', '#e7dbff': '#7c3aed', '#ffe2b0': '#ea580c', '#f5f1e8': '#78716c' };
+  const PERSON_NAMES = { azul: '#2563eb', rosa: '#db2777', verde: '#059669', laranja: '#d97706', roxo: '#7c3aed', ciano: '#0891b2', marrom: '#78716c', cinza: '#64748b' };
+  const MCOLORS = ['#2563eb', '#db2777', '#059669', '#d97706', '#7c3aed', '#0891b2', '#78716c', '#64748b'];
+
+  const ic = (p) => `<svg class="ic" viewBox="0 0 16 16" aria-hidden="true">${p}</svg>`;
+  const I = {
+    board: ic('<rect x="2" y="2.5" width="3.4" height="11" rx="1"/><rect x="6.3" y="2.5" width="3.4" height="7" rx="1"/><rect x="10.6" y="2.5" width="3.4" height="9" rx="1"/>'),
+    projects: ic('<path d="M8 2 2 5l6 3 6-3-6-3Z"/><path d="m2 8 6 3 6-3"/><path d="m2 11 6 3 6-3"/>'),
+    history: ic('<circle cx="8" cy="8" r="6"/><path d="M8 4.6V8l2.4 1.5"/>'),
+    plus: ic('<path d="M8 3.5v9M3.5 8h9"/>'),
+    play: ic('<path d="M5 3.3v9.4l7.3-4.7z" fill="currentColor" stroke="none"/>'),
+    left: ic('<path d="m9.8 3.5-4.5 4.5 4.5 4.5"/>'),
+    right: ic('<path d="m6.2 3.5 4.5 4.5-4.5 4.5"/>'),
+    close: ic('<path d="m4.2 4.2 7.6 7.6M11.8 4.2l-7.6 7.6"/>'),
+    more: ic('<circle cx="3.5" cy="8" r="1.2" fill="currentColor" stroke="none"/><circle cx="8" cy="8" r="1.2" fill="currentColor" stroke="none"/><circle cx="12.5" cy="8" r="1.2" fill="currentColor" stroke="none"/>'),
+    check: ic('<path d="m3.2 8.4 3 3 6.6-6.8"/>'),
+    checks: ic('<rect x="2.5" y="2.5" width="11" height="11" rx="2.5"/><path d="m5.3 8.2 1.9 1.9 3.6-3.8"/>'),
+    note: ic('<path d="M3 2.8h10v7.4L10.2 13H3z"/><path d="M10 13v-3h3M5.5 6h5M5.5 8.5h3"/>'),
+    calendar: ic('<rect x="2" y="3" width="12" height="11" rx="2"/><path d="M2 6.5h12M5.5 1.6v3M10.5 1.6v3"/>'),
+    timeline: ic('<path d="M4 2v12"/><circle cx="4" cy="5" r="1.6" fill="currentColor"/><circle cx="4" cy="11" r="1.6" fill="currentColor"/><path d="M7.5 5H14M7.5 11H13"/>'),
+    trash: ic('<path d="M3 4.5h10M6.5 4.5V3h3v1.5M4.5 4.5l.6 8.5h5.8l.6-8.5"/>'),
+    copy: ic('<rect x="5.2" y="5.2" width="8.8" height="8.8" rx="1.6"/><path d="M10.8 5.2V3.6A1.6 1.6 0 0 0 9.2 2H3.6A1.6 1.6 0 0 0 2 3.6v5.6a1.6 1.6 0 0 0 1.6 1.6h1.6"/>'),
+    settings: ic('<path d="M2 4.5h7M12.5 4.5H14M2 11.5h1.5M7 11.5h7"/><circle cx="10.7" cy="4.5" r="1.7"/><circle cx="5.3" cy="11.5" r="1.7"/>'),
+    download: ic('<path d="M8 2.2v8.2M4.6 7.1 8 10.4l3.4-3.3M2.5 13.6h11"/>'),
+    upload: ic('<path d="M8 10.4V2.2M4.6 5.5 8 2.2l3.4 3.3M2.5 13.6h11"/>'),
+    carry: ic('<path d="M13 3.5v3.7a2 2 0 0 1-2 2H3.2"/><path d="m6 6.4-2.8 2.8L6 12"/>'),
+    timer: ic('<circle cx="8" cy="9" r="5.2"/><path d="M8 6.2V9l1.8 1.2M6.3 1.8h3.4"/>'),
+  };
 
   /* ---------- utilidades ---------- */
   const $ = (s, r = document) => r.querySelector(s);
@@ -31,24 +62,22 @@
   const dayStart = (ts) => { const d = new Date(ts); d.setHours(0, 0, 0, 0); return d.getTime(); };
   const daysAgo = (ts) => Math.round((dayStart(now()) - dayStart(ts)) / 864e5);
   const fmtDay = (ts) => new Date(ts).toLocaleDateString('pt-BR', { weekday: 'long', day: 'numeric', month: 'long' });
+  const cap = (s) => s.charAt(0).toUpperCase() + s.slice(1);
   const fmtShort = (ts) => new Date(ts).toLocaleDateString('pt-BR', { day: 'numeric', month: 'short' }).replace('.', '');
   const fmtTime = (ts) => new Date(ts).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
-  const fmtWdTime = (ts) => new Date(ts).toLocaleDateString('pt-BR', { weekday: 'short' }).replace('.', '') + ' ' + fmtTime(ts);
+  const fmtWdTime = (ts) => new Date(ts).toLocaleDateString('pt-BR', { weekday: 'short', day: 'numeric', month: 'short' }).replace(/\./g, '') + ', ' + fmtTime(ts);
   const relAge = (ts) => { const d = daysAgo(ts); return d <= 0 ? 'hoje' : d === 1 ? 'ontem' : `há ${d} dias`; };
   const plural = (n, s, p) => `${n} ${n === 1 ? s : p}`;
   const trunc = (s, n) => (s.length > n ? s.slice(0, n - 1).trimEnd() + '…' : s);
-  const hash = (s) => { let h = 7; for (const c of s) h = (h * 31 + c.charCodeAt(0)) | 0; return Math.abs(h); };
-  const tiltOf = (id) => (((hash(id) % 9) - 4) * 0.55).toFixed(2);
   const isTyping = () => { const a = document.activeElement; return a && (a.tagName === 'INPUT' || a.tagName === 'TEXTAREA' || a.tagName === 'SELECT' || a.isContentEditable); };
 
-  /* ---------- semanas ISO (Week 49 etc.) ---------- */
+  /* ---------- semanas ISO ---------- */
   function isoWeek(ts) {
     const d = new Date(ts); d.setHours(0, 0, 0, 0);
     d.setDate(d.getDate() + 3 - ((d.getDay() + 6) % 7));
     const y = d.getFullYear();
     const w1 = new Date(y, 0, 4);
-    const w = 1 + Math.round(((d - w1) / 864e5 - 3 + ((w1.getDay() + 6) % 7)) / 7);
-    return { y, w };
+    return { y, w: 1 + Math.round(((d - w1) / 864e5 - 3 + ((w1.getDay() + 6) % 7)) / 7) };
   }
   const wkKey = (y, w) => `${y}-W${String(w).padStart(2, '0')}`;
   const weekOf = (ts) => { const { y, w } = isoWeek(ts); return wkKey(y, w); };
@@ -66,7 +95,8 @@
   const thisWeek = () => weekOf(now());
   const weekLabel = (k) => `Week ${wkNum(k)}` + (wkYear(k) !== isoWeek(now()).y ? ` · ${wkYear(k)}` : '');
   const weekShort = (k) => `W${wkNum(k)}`;
-  const weekRange = (k) => `${fmtShort(weekStart(k))} – ${fmtShort(weekEnd(k))}`;
+  // seg – sex (semana útil)
+  const weekRange = (k) => { const s = weekStart(k); const f = new Date(s); f.setDate(f.getDate() + 4); return `${fmtShort(s)} – ${fmtShort(f.getTime())}`; };
   const inWeek = (ts, k) => ts && ts >= weekStart(k) && ts <= weekEnd(k);
 
   /* ---------- estado ---------- */
@@ -74,27 +104,27 @@
     return {
       members: [], projects: [], stickers: [], notes: [], tasks: [], meetings: [], removed: [],
       activeMeeting: null,
-      ui: { speaker: null, owner: null, showDone: false, week: thisWeek(), fProject: '', fPerson: '' },
+      ui: { speaker: null, owner: null, showDone: false, week: thisWeek(), fProject: '', fPerson: '', folder: null },
     };
   }
-  const colorFrom = (v, names, fallback) => (v && (names[slug(v)] || names[v] || (/^#[0-9a-f]{3,8}$/i.test(v) ? v : null))) || fallback;
+  const colorFrom = (v, names, fallback) => (v && (names[slug(v)] || (/^#[0-9a-f]{3,8}$/i.test(v) ? v : null))) || fallback;
   function applyConfig(s) {
     (CFG.pessoas || []).forEach((p) => {
-      const nome = (typeof p === 'string' ? p : p && p.nome || '').trim();
+      const nome = (typeof p === 'string' ? p : (p && p.nome) || '').trim();
       if (!nome) return;
       const id = 'cfg-p-' + slug(nome);
       if (s.removed.includes(id) || s.members.some((m) => m.id === id)) return;
       s.members.push({ id, name: nome, color: colorFrom(p.cor, PERSON_NAMES, MCOLORS[s.members.length % MCOLORS.length]) });
     });
     (CFG.projetos || []).forEach((p) => {
-      const nome = (typeof p === 'string' ? p : p && p.nome || '').trim();
+      const nome = (typeof p === 'string' ? p : (p && p.nome) || '').trim();
       if (!nome) return;
       const id = 'cfg-pr-' + slug(nome);
       if (s.removed.includes(id) || s.projects.some((x) => x.id === id)) return;
-      s.projects.push({ id, name: nome, color: colorFrom(p.cor, PAPER_NAMES, PAPERS[s.projects.length % PAPERS.length]) });
+      s.projects.push({ id, name: nome, color: colorFrom(p.cor, PROJECT_NAMES, PCOLORS[s.projects.length % PCOLORS.length]) });
     });
     if (!s.members.length) s.members.push({ id: uid(), name: 'Eu', color: MCOLORS[0] });
-    if (!s.projects.length) s.projects.push({ id: uid(), name: 'Geral', color: PAPERS[0] });
+    if (!s.projects.length) s.projects.push({ id: uid(), name: 'Geral', color: PCOLORS[0] });
   }
   function seedExamples(s) {
     const wk = thisWeek(), prev = shiftWeek(wk, -1), t0 = now();
@@ -102,32 +132,42 @@
     const pr = (i) => P[i % P.length].id;
     const mb = (...is) => [...new Set(is.map((i) => M[i % M.length].id))];
     const mk = (title, pi, owners, column, week, order) => {
-      const st = { id: uid(), title, desc: '', projectId: pr(pi), owners, column, week, order, createdAt: t0 - 2 * 864e5, doneAt: column === 'entregue' ? t0 - 864e5 : null, example: true };
+      const st = { id: uid(), title, desc: '', projectId: pr(pi), owners, column, week, order, createdAt: t0 - 2 * 864e5, doneAt: column === 'entregue' ? t0 - 864e5 : null };
       s.stickers.push(st); return st;
     };
-    const a = mk('Exemplo: tela de login', 0, mb(0), 'andamento', wk, 0);
-    mk('Exemplo: relatório de vendas', 1, mb(1, 2), 'andamento', wk, 1);
-    const c = mk('Exemplo: integração com fornecedor', 2, mb(2), 'travado', prev, 0);
-    mk('Exemplo: ajustar layout', 0, mb(1), 'fila', wk, 0);
-    mk('Exemplo: treinamento', 3, mb(0, 1), 'entregue', wk, 0);
+    const a = mk('Tela de login', 0, mb(0), 'andamento', wk, 0);
+    mk('Relatório de vendas', 1, mb(1, 2), 'andamento', wk, 1);
+    const c = mk('Integração com fornecedor', 2, mb(2), 'travado', prev, 0);
+    mk('Ajustes de layout', 0, mb(1), 'fila', wk, 0);
+    mk('Treinamento da equipe', 3, mb(0, 1), 'entregue', wk, 0);
     s.tasks.push(
       { id: uid(), stickerId: a.id, text: 'Revisar validação de senha', ownerId: M[0].id, createdAt: t0 - 864e5, doneAt: null },
-      { id: uid(), stickerId: c.id, text: 'Cobrar as credenciais', ownerId: M[M.length - 1].id, createdAt: t0 - 3 * 864e5, doneAt: null },
+      { id: uid(), stickerId: a.id, text: 'Aprovar layout', ownerId: M[0].id, createdAt: t0 - 2 * 864e5, doneAt: t0 - 864e5 },
+      { id: uid(), stickerId: c.id, text: 'Solicitar credenciais de acesso', ownerId: M[M.length - 1].id, createdAt: t0 - 3 * 864e5, doneAt: null },
     );
-    s.notes.push({ id: uid(), stickerId: a.id, kind: 'note', authorId: M[0].id, text: 'Layout aprovado, falta só a validação.', ts: t0 - 864e5 });
+    s.notes.push({ id: uid(), stickerId: a.id, kind: 'note', authorId: M[0].id, text: 'Layout aprovado. Falta concluir a validação.', ts: t0 - 864e5 });
+  }
+  function normalizeUi(s) {
+    if (!s.members.some((m) => m.id === s.ui.speaker)) s.ui.speaker = s.members[0].id;
+    if (s.ui.owner && !s.members.some((m) => m.id === s.ui.owner)) s.ui.owner = null;
+    if (s.ui.fPerson && !s.members.some((m) => m.id === s.ui.fPerson)) s.ui.fPerson = '';
+    if (s.ui.fProject && !s.projects.some((p) => p.id === s.ui.fProject)) s.ui.fProject = '';
   }
   function normalize(s) {
     const e = emptyState();
     for (const k of ['members', 'projects', 'stickers', 'notes', 'tasks', 'meetings', 'removed']) if (!Array.isArray(s[k])) s[k] = e[k];
     s.ui = Object.assign(e.ui, s.ui || {});
     if (s.activeMeeting === undefined) s.activeMeeting = null;
+    s.projects.forEach((p) => { if (LEGACY[p.color]) p.color = LEGACY[p.color]; });
     applyConfig(s);
     s.stickers.forEach((st) => { if (!Array.isArray(st.owners)) st.owners = []; if (!st.week) st.week = weekOf(st.createdAt || now()); });
-    if (!s.members.some((m) => m.id === s.ui.speaker)) s.ui.speaker = s.members[0].id;
-    if (s.ui.owner && !s.members.some((m) => m.id === s.ui.owner)) s.ui.owner = null;
-    if (s.ui.fPerson && !s.members.some((m) => m.id === s.ui.fPerson)) s.ui.fPerson = '';
-    if (s.ui.fProject && !s.projects.some((p) => p.id === s.ui.fProject)) s.ui.fProject = '';
+    normalizeUi(s);
     return s;
+  }
+  function applyLocalUi(s) {
+    try { const u = JSON.parse(localStorage.getItem(UIKEY) || 'null'); if (u) Object.assign(s.ui, u); } catch (e) { /* ignora */ }
+    s.ui.week = thisWeek();
+    normalizeUi(s);
   }
   function load() {
     let s = null;
@@ -137,20 +177,8 @@
     applyLocalUi(s);
     return s;
   }
-  // Preferências de tela (semana escolhida, filtros, quem tá falando…) ficam em cada navegador.
-  function applyLocalUi(s) {
-    try { const u = JSON.parse(localStorage.getItem(UIKEY) || 'null'); if (u) Object.assign(s.ui, u); } catch (e) { /* ignora */ }
-    s.ui.week = thisWeek();
-    normalizeUi(s);
-  }
-  function normalizeUi(s) {
-    if (!s.members.some((m) => m.id === s.ui.speaker)) s.ui.speaker = s.members[0].id;
-    if (s.ui.owner && !s.members.some((m) => m.id === s.ui.owner)) s.ui.owner = null;
-    if (s.ui.fPerson && !s.members.some((m) => m.id === s.ui.fPerson)) s.ui.fPerson = '';
-    if (s.ui.fProject && !s.projects.some((p) => p.id === s.ui.fProject)) s.ui.fProject = '';
-  }
 
-  /* ---------- salvar: servidor Python (dados/varal.json) ou só o navegador ---------- */
+  /* ---------- persistência: servidor (dados/varal.json) ou navegador ---------- */
   const SERVER = location.protocol === 'http:' || location.protocol === 'https:';
   let saveWarned = false;
   let rev = 0, pushT = null, pushing = false, dirty = false, offline = false;
@@ -159,14 +187,14 @@
     try {
       localStorage.setItem(UIKEY, JSON.stringify(S.ui));
       localStorage.setItem(KEY, JSON.stringify(S));
-    } catch (e) { if (!SERVER && !saveWarned) { saveWarned = true; toast('Não deu pra salvar no navegador 😕 Exporte um backup.'); } }
+    } catch (e) { if (!SERVER && !saveWarned) { saveWarned = true; toast('Não foi possível salvar no navegador. Exporte um backup.'); } }
     if (SERVER) { dirty = true; clearTimeout(pushT); pushT = setTimeout(push, 350); }
   }
   function setOffline(v) {
     if (v === offline) return;
     offline = v;
     document.body.classList.toggle('offline', v);
-    toast(v ? 'Sem conexão com o servidor. Tentando de novo…' : 'Conectado de novo ✓');
+    toast(v ? 'Sem conexão com o servidor. Tentando novamente…' : 'Conexão restabelecida');
   }
   async function push() {
     if (pushing) { clearTimeout(pushT); pushT = setTimeout(push, 250); return; }
@@ -182,7 +210,6 @@
     } finally { pushing = false; }
   }
   function adopt(data) { const ui = S.ui; S = normalize({ ...data, ui }); normalizeUi(S); }
-  // Puxa o que outra pessoa mudou (se ninguém estiver no meio de uma edição aqui)
   async function poll() {
     if (dirty || pushing || (drag && drag.started)) return;
     try {
@@ -206,22 +233,28 @@
   let lastStageKey = '';
   let stageDir = 'r';
   let newDraft = null;
+  let folderAnim = false;
   const drafts = {};
 
   const stk = (id) => S.stickers.find((s) => s.id === id);
   const member = (id) => S.members.find((m) => m.id === id);
   const project = (id) => S.projects.find((p) => p.id === id);
   const projName = (id) => project(id)?.name || 'Sem projeto';
-  const paperOf = (st) => project(st.projectId)?.color || '#eeeeee';
-  const colName = (id) => (COLUMNS.find((c) => c.id === id) || {}).name || id;
+  const projColor = (id) => project(id)?.color || '#94a3b8';
+  const col = (id) => COLUMNS.find((c) => c.id === id) || COLUMNS[0];
+  const colName = (id) => col(id).name;
   const openTasks = (sid) => S.tasks.filter((t) => t.stickerId === sid && !t.doneAt).sort((a, b) => a.createdAt - b.createdAt);
+  const allTasks = (sid) => S.tasks.filter((t) => t.stickerId === sid);
   const initials = (n) => { const p = String(n).trim().split(/\s+/); return ((p[0] || '?')[0] + (p[1] ? p[1][0] : (p[0] || '')[1] || '')).toUpperCase(); };
   const avatar = (m, cls = '') => (m ? `<span class="av ${cls}" style="--c:${m.color}" title="${esc(m.name)}">${esc(initials(m.name))}</span>` : '');
-  const ownerNames = (st) => st.owners.map(member).filter(Boolean).map((m) => m.name);
+  const avatars = (ms, cls = 'sm') => `<span class="avs">${ms.map((m) => avatar(m, cls)).join('')}</span>`;
+  const ownersOf = (st) => st.owners.map(member).filter(Boolean);
+  const ownerNames = (st) => ownersOf(st).map((m) => m.name);
+  const pill = (c) => `<span class="pill" style="--st:${col(c).color}"><i></i>${colName(c)}</span>`;
+  const projChip = (pid) => `<span class="pchip" style="--pc:${projColor(pid)}"><i></i>${esc(projName(pid))}</span>`;
   function logEvent(sid, text) { S.notes.push({ id: uid(), stickerId: sid, kind: 'event', authorId: null, text, ts: now() }); }
 
-  // O que aparece no quadro na semana escolhida:
-  // stickers da semana + os de semanas anteriores que ainda não foram entregues (vêm "arrastados").
+  // No quadro: cards da semana + os de semanas anteriores ainda não concluídos.
   function visible(st) {
     if (S.ui.fProject && st.projectId !== S.ui.fProject) return false;
     if (S.ui.fPerson && !st.owners.includes(S.ui.fPerson)) return false;
@@ -230,105 +263,111 @@
     if (st.column === 'entregue') return st.week === wk || inWeek(st.doneAt, wk);
     return st.week <= wk;
   }
-  const stickersIn = (col) => S.stickers.filter((s) => s.column === col && visible(s)).sort((a, b) => a.order - b.order);
+  const stickersIn = (c) => S.stickers.filter((s) => s.column === c && visible(s)).sort((a, b) => a.order - b.order);
 
-  /* ---------- toast / confete ---------- */
+  /* ---------- toast ---------- */
   let toastT;
   function toast(msg) {
     const t = $('#toast'); t.textContent = msg; t.classList.add('show');
     clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('show'), 2600);
   }
-  function confetti(x, y, n = 36) {
-    const colors = ['#ff375f', '#0a84ff', '#30d158', '#ffd60a', '#bf5af2', '#ff9f0a'];
-    for (let i = 0; i < n; i++) {
-      const c = document.createElement('div');
-      c.className = 'confetti';
-      c.style.left = x + 'px'; c.style.top = y + 'px';
-      c.style.background = colors[i % colors.length];
-      c.style.setProperty('--dx', (Math.random() - 0.5) * 360 + 'px');
-      c.style.setProperty('--up', -(80 + Math.random() * 120) + 'px');
-      c.style.setProperty('--fall', 120 + Math.random() * 220 + 'px');
-      c.style.setProperty('--r', (Math.random() - 0.5) * 900 + 'deg');
-      c.style.animationDelay = Math.random() * 80 + 'ms';
-      document.body.appendChild(c);
-      setTimeout(() => c.remove(), 1600);
+
+  /* ---------- sidebar e topo ---------- */
+  function renderSidebar() {
+    $('#tabs').innerHTML = [['board', 'Quadro', I.board], ['projects', 'Projetos', I.projects], ['history', 'Histórico', I.history]]
+      .map(([v, n, icon]) => `<button class="nav-item ${view === v ? 'on' : ''}" data-view="${v}">${icon}<span>${n}</span></button>`).join('');
+    const active = (pred) => S.stickers.filter((s) => s.column !== 'entregue' && pred(s)).length;
+    $('#sideFilters').innerHTML = `
+      <div class="side-label">Projetos</div>
+      ${S.projects.map((p) => `<button class="side-item ${S.ui.fProject === p.id ? 'on' : ''}" data-act="filter-project" data-prid="${p.id}" title="${esc(p.name)}">
+        <i class="pdot" style="--pc:${p.color}"></i><span>${esc(p.name)}</span><em>${active((s) => s.projectId === p.id) || ''}</em></button>`).join('')}
+      <div class="side-label">Pessoas</div>
+      ${S.members.map((m) => `<button class="side-item ${S.ui.fPerson === m.id ? 'on' : ''}" data-act="filter-person" data-mid="${m.id}" title="${esc(m.name)}">
+        ${avatar(m, 'xs')}<span>${esc(m.name)}</span><em>${active((s) => s.owners.includes(m.id)) || ''}</em></button>`).join('')}`;
+    $('#btnRegistry').innerHTML = `${I.settings}<span>Pessoas e projetos</span>`;
+    $('#btnMenu').innerHTML = `${I.more}<span>Dados e backup</span>`;
+    $('#mExport').innerHTML = `${I.download} Exportar backup`;
+    $('#mImport').innerHTML = `${I.upload} Importar backup`;
+  }
+  function weekNav() {
+    const wk = S.ui.week, all = wk === 'all', cur = thisWeek();
+    return `<div class="weeknav">
+      <button class="icon-btn" data-act="week-shift" data-n="-1" aria-label="Semana anterior" ${all ? 'disabled' : ''}>${I.left}</button>
+      <div class="wk-label">${I.calendar}<b>${all ? 'Todas as semanas' : weekLabel(wk)}</b><span>${all ? '' : weekRange(wk)}</span></div>
+      <button class="icon-btn" data-act="week-shift" data-n="1" aria-label="Próxima semana" ${all ? 'disabled' : ''}>${I.right}</button>
+    </div>
+    <div class="seg sm">
+      <button class="${!all && wk === cur ? 'on' : ''}" data-act="week-now">Semana atual</button>
+      <button class="${all ? 'on' : ''}" data-act="week-all">Todas</button>
+    </div>`;
+  }
+  function filterChips() {
+    const chips = [];
+    if (S.ui.fProject) chips.push(`<button class="fchip" data-act="filter-project" data-prid="${S.ui.fProject}" title="Remover filtro">${projChip(S.ui.fProject)}${I.close}</button>`);
+    if (S.ui.fPerson) { const m = member(S.ui.fPerson); chips.push(`<button class="fchip" data-act="filter-person" data-mid="${m.id}" title="Remover filtro">${avatar(m, 'xs')}${esc(m.name)}${I.close}</button>`); }
+    return chips.join('');
+  }
+  function mobileFilters() {
+    return `<div class="mobile-only mfilters">
+      <select data-filter="fProject" aria-label="Projeto"><option value="">Todos os projetos</option>${S.projects.map((p) => `<option value="${p.id}" ${S.ui.fProject === p.id ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</select>
+      <select data-filter="fPerson" aria-label="Pessoa"><option value="">Todas as pessoas</option>${S.members.map((m) => `<option value="${m.id}" ${S.ui.fPerson === m.id ? 'selected' : ''}>${esc(m.name)}</option>`).join('')}</select>
+    </div>`;
+  }
+  function renderTopbar() {
+    let left = '';
+    if (view === 'board') {
+      const n = S.stickers.filter(visible).length;
+      left = `<div class="tb-title"><h1>Quadro</h1><span class="muted">${plural(n, 'card', 'cards')}</span>${filterChips()}</div><div class="tb-week">${weekNav()}</div>${mobileFilters()}`;
+    } else if (view === 'projects') {
+      const f = S.ui.folder && folderList().find((x) => x.id === S.ui.folder);
+      left = f
+        ? `<div class="tb-title"><button class="btn ghost back" data-act="close-folder">${I.left}Projetos</button><span class="crumb-sep">/</span><h1 class="with-dot"><i class="pdot" style="--pc:${f.color}"></i>${esc(f.name)}</h1></div>`
+        : `<div class="tb-title"><h1>Projetos</h1><span class="muted">Evolução de cada projeto, semana a semana</span></div>`;
+    } else {
+      left = `<div class="tb-title"><h1>Histórico</h1><span class="muted">Consolidado por semana</span></div>`;
     }
+    $('#topbar').innerHTML = `${left}<div class="tb-actions">
+      <button class="btn" data-act="new">${I.plus}<span>Novo card</span></button>
+      <button class="btn primary" data-act="meet-start">${I.play}<span>Iniciar reunião</span></button></div>`;
   }
 
-  /* ---------- barra de semana e filtros ---------- */
-  function renderFilterbar() {
-    const el = $('#filterbar');
-    const wk = S.ui.week;
-    const all = wk === 'all';
-    const cur = thisWeek();
-    el.classList.toggle('hidden', view !== 'board');
-    el.innerHTML = `
-      <div class="weeknav glass">
-        <button class="icon-btn" data-act="week-shift" data-n="-1" aria-label="Semana anterior" ${all ? 'disabled' : ''}>‹</button>
-        <div class="wk-label"><b>${all ? 'Todas as semanas' : weekLabel(wk)}</b><span>${all ? 'tudo que existe' : weekRange(wk) + (wk === cur ? ' · semana atual' : '')}</span></div>
-        <button class="icon-btn" data-act="week-shift" data-n="1" aria-label="Próxima semana" ${all ? 'disabled' : ''}>›</button>
-        ${wk !== cur ? '<button class="btn small" data-act="week-now">Semana atual</button>' : ''}
-        <button class="btn small ${all ? 'on' : ''}" data-act="week-all">Todas</button>
-      </div>
-      <div class="filters glass">
-        <label>Projeto <select data-filter="fProject"><option value="">Todos</option>${S.projects.map((p) => `<option value="${p.id}" ${S.ui.fProject === p.id ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</select></label>
-        <label>Pessoa <select data-filter="fPerson"><option value="">Todas</option>${S.members.map((m) => `<option value="${m.id}" ${S.ui.fPerson === m.id ? 'selected' : ''}>${esc(m.name)}</option>`).join('')}</select></label>
-      </div>`;
-  }
-
-  /* ---------- quadro (varais) ---------- */
+  /* ---------- quadro ---------- */
   function cardHTML(st, i) {
-    const open = openTasks(st.id);
-    const last = S.notes.filter((n) => n.stickerId === st.id && n.kind === 'note').sort((a, b) => b.ts - a.ts)[0];
-    const owners = st.owners.map(member).filter(Boolean);
+    const tasks = allTasks(st.id);
+    const done = tasks.filter((t) => t.doneAt).length;
+    const notes = S.notes.filter((n) => n.stickerId === st.id && n.kind === 'note');
+    const last = notes.sort((a, b) => b.ts - a.ts)[0];
+    const owners = ownersOf(st);
     const carried = S.ui.week !== 'all' && st.week < S.ui.week && st.column !== 'entregue';
-    const chip = open.length ? `<span class="chip warn">${plural(open.length, 'pendência', 'pendências')}</span>` : '';
-    return `<article class="card" data-id="${st.id}" style="--paper:${paperOf(st)};--tilt:${tiltOf(st.id)}deg;--n:${i}" tabindex="0" aria-label="${esc(st.title)}">
-      <div class="pin"></div>
-      <div class="stamp ${carried ? 'old' : ''}" title="${weekLabel(st.week)}">${weekShort(st.week)}</div>
-      <div class="card-body">
-        <div class="proj-label">${esc(projName(st.projectId))}</div>
-        <h3>${esc(st.title || 'Sem título')}</h3>
-        <div class="owners-line">${owners.length ? owners.map((m) => `<span class="owner-tag">${avatar(m, 'sm')}${esc(m.name)}</span>`).join('') : '<span class="no-owner">sem responsável</span>'}</div>
-        ${last ? `<p class="last"><b>${esc(member(last.authorId)?.name || 'Alguém')}:</b> ${esc(trunc(last.text, 120))}</p>` : ''}
-        ${chip || carried ? `<footer>${chip}${carried ? `<span class="carry">↪ vem da ${weekShort(st.week)}</span>` : ''}</footer>` : ''}
+    return `<article class="card" data-id="${st.id}" style="--pc:${projColor(st.projectId)};--n:${i}" tabindex="0" aria-label="${esc(st.title)}">
+      <div class="card-top">${projChip(st.projectId)}<span class="wk ${carried ? 'carry' : ''}" title="${carried ? 'Pendente desde a ' : ''}${weekLabel(st.week)}">${carried ? I.carry : ''}${weekShort(st.week)}</span></div>
+      <h3>${esc(st.title || 'Sem título')}</h3>
+      ${last ? `<p class="card-note"><b>${esc(member(last.authorId)?.name || '—')}:</b> ${esc(trunc(last.text, 110))}</p>` : ''}
+      <div class="card-foot">
+        <div class="owners">${owners.length ? avatars(owners) + (owners.length === 1 ? `<span>${esc(owners[0].name)}</span>` : `<span>${owners.length} responsáveis</span>`) : '<span class="no-owner">Sem responsável</span>'}</div>
+        <div class="meta">
+          ${tasks.length ? `<span class="m ${done === tasks.length ? 'ok' : ''}" title="Pendências concluídas">${I.checks}${done}/${tasks.length}</span>` : ''}
+          ${notes.length ? `<span class="m" title="Registros">${I.note}${notes.length}</span>` : ''}
+        </div>
       </div>
     </article>`;
   }
-
   function renderBoard() {
-    renderFilterbar();
     const el = $('#board');
-    const scrolls = $$('.line-scroll', el).map((s) => s.scrollLeft);
+    const wrapScroll = $('.columns', el)?.scrollLeft || 0;
     let n = 0;
-    el.innerHTML = COLUMNS.map((c) => {
+    el.innerHTML = `<div class="columns">${COLUMNS.map((c) => {
       const ss = stickersIn(c.id);
-      return `<section class="line" data-col="${c.id}">
-        <header class="line-head"><h2>${c.name}</h2><span class="count">${ss.length}</span><span class="hint">${c.hint}</span></header>
-        <div class="line-scroll"><div class="line-track">
-          <svg class="rope" viewBox="0 0 100 40" preserveAspectRatio="none" aria-hidden="true">
-            <path class="rope-base" d="M0,8 Q50,56 100,8"/><path class="rope-twist" d="M0,8 Q50,56 100,8"/>
-          </svg>
-          ${ss.map((st) => cardHTML(st, n++)).join('')}
-          ${ss.length ? '' : '<div class="empty">pendura um sticker aqui</div>'}
-        </div></div>
+      return `<section class="col" data-col="${c.id}" style="--st:${c.color}">
+        <header class="col-head"><i class="st-dot"></i><h2>${c.name}</h2><span class="count">${ss.length}</span>
+          <button class="icon-btn sm" data-act="new-in-col" data-col="${c.id}" title="Novo card em ${c.name}">${I.plus}</button></header>
+        <div class="col-list">${ss.map((st) => cardHTML(st, n++)).join('')}${ss.length ? '' : '<div class="col-empty">Nenhum card</div>'}</div>
       </section>`;
-    }).join('');
-    $$('.line-scroll', el).forEach((s, i) => { s.scrollLeft = scrolls[i] || 0; });
-    $$('.line-track', el).forEach(layoutSag);
+    }).join('')}</div>`;
+    $('.columns', el).scrollLeft = wrapScroll;
   }
 
-  // Os cards acompanham a curva da corda (barriga do varal)
-  function layoutSag(track) {
-    const W = track.offsetWidth;
-    if (!W) return;
-    track.querySelectorAll(':scope > .card, :scope > .placeholder').forEach((el) => {
-      const t = Math.min(1, Math.max(0, (el.offsetLeft + el.offsetWidth / 2) / W));
-      el.style.marginTop = (8 + 96 * t * (1 - t) + 14).toFixed(1) + 'px';
-    });
-  }
-
-  /* ---------- arrastar com física de pêndulo ---------- */
+  /* ---------- arrastar ---------- */
   function onPointerDown(e) {
     if (e.button !== 0 || drag) return;
     const card = e.target.closest('#board .card');
@@ -349,22 +388,20 @@
     $('#board').classList.remove('intro');
     const r = card.getBoundingClientRect();
     d.started = true;
-    d.w = card.offsetWidth; d.h = card.offsetHeight;
-    d.ox = Math.min(d.w, Math.max(0, d.sx - r.left));
-    d.oy = Math.min(d.h, Math.max(0, d.sy - r.top));
+    d.w = r.width; d.h = r.height;
+    d.ox = d.sx - r.left; d.oy = d.sy - r.top;
     const ph = document.createElement('div');
     ph.className = 'placeholder';
-    ph.style.width = d.w + 'px'; ph.style.height = d.h + 'px';
+    ph.style.height = d.h + 'px';
     card.parentNode.insertBefore(ph, card);
     d.ph = ph;
     document.body.appendChild(card);
-    card.classList.remove('landed');
     card.classList.add('dragging');
     card.style.width = d.w + 'px';
-    card.style.left = (d.px - d.ox) + 'px';
-    card.style.top = (d.py - d.oy) + 'px';
+    card.style.left = r.left + 'px';
+    card.style.top = r.top + 'px';
     card.style.transformOrigin = `${d.ox}px ${d.oy}px`;
-    d.ang = parseFloat(tiltOf(d.id)); d.av = 0; d.vx = 0; d.lastX = d.px;
+    d.ang = 0; d.av = 0; d.vx = 0; d.lastX = d.px;
     document.body.classList.add('is-dragging');
     d.raf = requestAnimationFrame(tick);
   }
@@ -372,58 +409,56 @@
     const d = drag;
     if (!d || !d.started) return;
     const dx = d.px - d.lastX; d.lastX = d.px;
-    d.vx = d.vx * 0.72 + dx * 0.28;
-    const target = Math.max(-30, Math.min(30, d.vx * 1.5));
-    d.av += (target - d.ang) * 0.16;
-    d.av *= 0.8;
+    d.vx = d.vx * 0.7 + dx * 0.3;
+    const target = Math.max(-7, Math.min(7, d.vx * 0.55));
+    d.av += (target - d.ang) * 0.2;
+    d.av *= 0.72;
     d.ang += d.av;
     d.card.style.left = (d.px - d.ox) + 'px';
     d.card.style.top = (d.py - d.oy) + 'px';
-    d.card.style.transform = `rotate(${d.ang.toFixed(2)}deg) scale(1.05)`;
+    d.card.style.transform = `rotate(${d.ang.toFixed(2)}deg) scale(1.03)`;
     updateDropTarget();
     autoScroll();
     d.raf = requestAnimationFrame(tick);
   }
   function updateDropTarget() {
     const d = drag;
-    const lines = $$('#board .line');
+    const cols = $$('#board .col');
     let best = null, bd = Infinity;
-    for (const l of lines) {
-      const r = l.getBoundingClientRect();
-      const dist = d.py < r.top ? r.top - d.py : d.py > r.bottom ? d.py - r.bottom : 0;
-      if (dist < bd) { bd = dist; best = l; }
+    for (const c of cols) {
+      const r = c.getBoundingClientRect();
+      const dist = d.px < r.left ? r.left - d.px : d.px > r.right ? d.px - r.right : 0;
+      if (dist < bd) { bd = dist; best = c; }
     }
     if (!best) return;
-    lines.forEach((l) => l.classList.toggle('hover', l === best));
-    d.line = best;
-    const track = $('.line-track', best);
+    cols.forEach((c) => c.classList.toggle('hover', c === best));
+    const list = $('.col-list', best);
     let before = null;
-    for (const c of track.querySelectorAll(':scope > .card')) {
+    for (const c of list.querySelectorAll(':scope > .card')) {
       const r = c.getBoundingClientRect();
-      if (d.px < r.left + r.width / 2) { before = c; break; }
+      if (d.py < r.top + r.height / 2) { before = c; break; }
     }
     const ph = d.ph;
-    const same = ph.parentNode === track && (before ? ph.nextElementSibling === before : track.lastElementChild === ph);
-    if (!same) {
-      const old = ph.parentNode;
-      track.insertBefore(ph, before);
-      if (old && old !== track) layoutSag(old);
-      layoutSag(track);
-    }
+    const next = ph.nextElementSibling;
+    const same = ph.parentNode === list && (before ? next === before : !next || !next.matches('.card'));
+    if (!same) list.insertBefore(ph, before || $('.col-empty', list) || null);
   }
   function autoScroll() {
     const d = drag;
-    if (!d.line) return;
-    const sc = $('.line-scroll', d.line);
-    const r = sc.getBoundingClientRect();
-    if (d.px < r.left + 70) sc.scrollLeft -= 14;
-    else if (d.px > r.right - 70) sc.scrollLeft += 14;
+    if (d.py < 70) window.scrollBy(0, -12);
+    else if (d.py > innerHeight - 70) window.scrollBy(0, 12);
+    const wrap = $('#board .columns');
+    if (wrap && wrap.scrollWidth > wrap.clientWidth) {
+      const r = wrap.getBoundingClientRect();
+      if (d.px < r.left + 50) wrap.scrollLeft -= 12;
+      else if (d.px > r.right - 50) wrap.scrollLeft += 12;
+    }
   }
-  function moveTo(st, col) {
-    if (st.column === col) return false;
-    st.column = col;
-    st.doneAt = col === 'entregue' ? now() : null;
-    logEvent(st.id, `Movido para “${colName(col)}”`);
+  function moveTo(st, c) {
+    if (st.column === c) return false;
+    st.column = c;
+    st.doneAt = c === 'entregue' ? now() : null;
+    logEvent(st.id, `Movido para “${colName(c)}”`);
     return true;
   }
   function onPointerUp(e) {
@@ -439,71 +474,72 @@
     const ph = d.ph;
     const pr = ph.getBoundingClientRect();
     const card = d.card;
-    card.style.transition = 'left .34s cubic-bezier(.2,.9,.3,1.15), top .34s cubic-bezier(.2,.9,.3,1.15), transform .34s';
+    card.style.transition = 'left .28s cubic-bezier(.2,.9,.3,1.1), top .28s cubic-bezier(.2,.9,.3,1.1), transform .28s ease, box-shadow .28s';
     card.style.left = pr.left + 'px';
     card.style.top = pr.top + 'px';
-    card.style.transform = `rotate(${tiltOf(d.id)}deg) scale(1)`;
+    card.style.transform = 'none';
+    card.classList.add('dropping');
 
-    const col = ph.closest('.line').dataset.col;
+    const target = ph.closest('.col').dataset.col;
     const order = [...ph.parentNode.children].filter((x) => x.matches('.card, .placeholder')).map((x) => (x === ph ? d.id : x.dataset.id));
     const st = stk(d.id);
     order.forEach((id, i) => { const q = stk(id); if (q) q.order = i; });
-    const moved = moveTo(st, col);
+    const moved = moveTo(st, target);
     save();
 
     setTimeout(() => {
       document.body.classList.remove('is-dragging');
       card.remove();
-      renderBoard();
+      renderBoard(); renderSidebar(); renderTopbar();
       const c = $(`#board .card[data-id="${d.id}"]`);
       if (c) {
-        c.classList.add('landed');
-        c.addEventListener('animationend', () => c.classList.remove('landed'), { once: true });
+        c.classList.add(moved && target === 'entregue' ? 'just-done' : 'landed');
+        c.addEventListener('animationend', () => c.classList.remove('landed', 'just-done'), { once: true });
       }
-      const rope = $(`#board .line[data-col="${col}"] .rope`);
-      if (rope) rope.classList.add('pluck');
-      if (moved && col === 'entregue' && c) { const r = c.getBoundingClientRect(); confetti(r.left + r.width / 2, r.top + 30); }
+      const colEl = $(`#board .col[data-col="${target}"]`);
+      if (colEl && moved) { colEl.classList.add('pulse'); setTimeout(() => colEl.classList.remove('pulse'), 700); }
       if (openId) renderSheet();
-    }, 340);
+    }, 290);
   }
 
-  /* ---------- seletores (pessoas / projetos / semana) ---------- */
-  function memberPicker(kind, selected, opts = {}) {
-    const lbl = opts.label ?? (kind === 'owner' ? 'quem fica com essa?' : 'quem tá falando?');
+  /* ---------- seletores ---------- */
+  function memberPicker(kind, selected, label) {
     const multi = Array.isArray(selected);
     const isOn = (id) => (multi ? selected.includes(id) : selected === id);
-    return `<div class="picker" role="group" aria-label="${esc(lbl)}">${lbl ? `<span class="lbl">${esc(lbl)}</span>` : ''}
-      ${S.members.map((m) => `<button type="button" class="pick ${isOn(m.id) ? 'on' : ''}" data-act="${kind}" data-mid="${m.id}" aria-pressed="${isOn(m.id)}">${avatar(m, 'sm')}${esc(m.name)}</button>`).join('')}
-      ${opts.none ? `<button type="button" class="pick none ${!selected ? 'on' : ''}" data-act="${kind}" data-mid="">ninguém</button>` : ''}
+    return `<div class="picker" role="group" aria-label="${esc(label || 'Pessoas')}">
+      ${S.members.map((m) => `<button type="button" class="pick ${isOn(m.id) ? 'on' : ''}" data-act="${kind}" data-mid="${m.id}" aria-pressed="${isOn(m.id)}">${avatar(m, 'xs')}${esc(m.name)}</button>`).join('')}
     </div>`;
   }
   function projectPicker(kind, selected) {
     return `<div class="picker" role="group" aria-label="Projeto">
-      ${S.projects.map((p) => `<button type="button" class="pick proj ${selected === p.id ? 'on' : ''}" style="--paper:${p.color}" data-act="${kind}" data-prid="${p.id}"><i></i>${esc(p.name)}</button>`).join('')}
+      ${S.projects.map((p) => `<button type="button" class="pick ${selected === p.id ? 'on' : ''}" style="--pc:${p.color}" data-act="${kind}" data-prid="${p.id}" aria-pressed="${selected === p.id}"><i class="pdot"></i>${esc(p.name)}</button>`).join('')}
     </div>`;
   }
   function weekStepper(kind, wk) {
     return `<div class="stepper">
-      <button type="button" class="icon-btn" data-act="${kind}" data-n="-1" aria-label="Semana anterior">‹</button>
+      <button type="button" class="icon-btn" data-act="${kind}" data-n="-1" aria-label="Semana anterior">${I.left}</button>
       <div class="wk-label"><b>${weekLabel(wk)}</b><span>${weekRange(wk)}</span></div>
-      <button type="button" class="icon-btn" data-act="${kind}" data-n="1" aria-label="Próxima semana">›</button>
-      ${wk !== thisWeek() ? `<button type="button" class="btn small" data-act="${kind}" data-n="now">Semana atual</button>` : ''}
+      <button type="button" class="icon-btn" data-act="${kind}" data-n="1" aria-label="Próxima semana">${I.right}</button>
+      ${wk !== thisWeek() ? `<button type="button" class="btn sm ghost" data-act="${kind}" data-n="now">Semana atual</button>` : ''}
     </div>`;
   }
+  function statusSeg(st, act = 'set-col') {
+    return `<div class="seg status" role="group" aria-label="Status">${COLUMNS.map((c) => `<button type="button" class="${st.column === c.id ? 'on' : ''}" style="--st:${c.color}" data-act="${act}" ${st.id ? `data-sid="${st.id}"` : ''} data-col="${c.id}"><i></i>${c.name}</button>`).join('')}</div>`;
+  }
 
-  /* ---------- área de trabalho: pendências + conversas ---------- */
+  /* ---------- pendências e registros ---------- */
   function taskLi(t) {
     const m = member(t.ownerId);
     return `<li class="task ${t.doneAt ? 'done' : ''}" data-id="${t.id}">
-      <button class="check" data-act="toggle-task" data-id="${t.id}" aria-label="${t.doneAt ? 'Reabrir' : 'Marcar como feita'}"></button>
-      <span class="t-text" data-id="${t.id}" title="Duplo clique pra editar">${esc(t.text)}</span>
-      ${avatar(m, 'sm')}
-      <span class="t-age">${t.doneAt ? 'feita ' + relAge(t.doneAt) : relAge(t.createdAt)}</span>
-      <button class="x" data-act="del-task" data-id="${t.id}" title="Apagar de vez" aria-label="Apagar">✕</button>
+      <button class="check" data-act="toggle-task" data-id="${t.id}" aria-label="${t.doneAt ? 'Reabrir' : 'Concluir'}">${I.check}</button>
+      <span class="t-text" data-id="${t.id}" title="Duplo clique para editar">${esc(t.text)}</span>
+      ${m ? `<span class="t-owner">${avatar(m, 'xs')}${esc(m.name)}</span>` : ''}
+      <span class="t-age">${t.doneAt ? 'concluída ' + relAge(t.doneAt) : relAge(t.createdAt)}</span>
+      <button class="x" data-act="del-task" data-id="${t.id}" title="Excluir" aria-label="Excluir">${I.trash}</button>
     </li>`;
   }
   function timelineHTML(list) {
-    if (!list.length) return '<p class="none">Ainda nada anotado. O que rolou?</p>';
+    if (!list.length) return '<p class="empty-line">Nenhum registro ainda.</p>';
     const groups = [];
     let cur = null;
     for (const n of list) {
@@ -511,46 +547,47 @@
       if (!cur || cur.k !== k) { cur = { k, items: [] }; groups.push(cur); }
       cur.items.push(n);
     }
-    return groups.map((g) => `<div class="tl-day"><div class="tl-date">${weekLabel(g.k)} <small>${weekRange(g.k)}</small></div>
+    return groups.map((g) => `<div class="log-week"><div class="log-wk"><b>${weekLabel(g.k)}</b><span>${weekRange(g.k)}</span></div>
       ${g.items.map((n) => (n.kind === 'event'
-        ? `<div class="tl-event"><span>${esc(n.text)}</span><time>${fmtWdTime(n.ts)}</time></div>`
-        : `<div class="tl-note">${avatar(member(n.authorId)) || '<span class="av" style="--c:#999">?</span>'}
-            <div class="bubble"><div class="meta"><b>${esc(member(n.authorId)?.name || 'Alguém')}</b><time>${fmtWdTime(n.ts)}</time>
-            <button class="x" data-act="del-note" data-id="${n.id}" title="Apagar anotação" aria-label="Apagar">✕</button></div>
+        ? `<div class="log-event"><i></i><span>${esc(n.text)}</span><time>${fmtWdTime(n.ts)}</time></div>`
+        : `<div class="log-note">${avatar(member(n.authorId), 'sm') || '<span class="av sm" style="--c:#94a3b8">?</span>'}
+            <div class="log-body"><div class="log-meta"><b>${esc(member(n.authorId)?.name || '—')}</b><time>${fmtWdTime(n.ts)}</time>
+            <button class="x" data-act="del-note" data-id="${n.id}" title="Excluir registro" aria-label="Excluir">${I.trash}</button></div>
             <p>${esc(n.text).replace(/\n/g, '<br>')}</p></div></div>`)).join('')}
     </div>`).join('');
   }
   function workHTML(st) {
     const open = openTasks(st.id);
     const done = S.tasks.filter((t) => t.stickerId === st.id && t.doneAt).sort((a, b) => b.doneAt - a.doneAt);
+    const total = open.length + done.length;
     const notes = S.notes.filter((n) => n.stickerId === st.id).sort((a, b) => b.ts - a.ts);
     const dv = (k) => esc(drafts[st.id + ':' + k] || '');
     return `<div class="work" data-sid="${st.id}">
       <section class="block">
-        <div class="block-head"><h4>Pendências</h4><span>${open.length ? plural(open.length, 'aberta', 'abertas') : ''}</span></div>
+        <div class="block-head"><h4>Pendências</h4>${total ? `<span>${done.length} de ${total} concluídas</span><div class="mini-prog"><i style="width:${Math.round((done.length / total) * 100)}%"></i></div>` : ''}</div>
         <div class="composer">
-          <input data-in="task" placeholder="Nova pendência… (Enter)" value="${dv('task')}" autocomplete="off">
-          <button class="add-btn" data-act="add-task">Adicionar</button>
-          ${memberPicker('owner', S.ui.owner, { none: true })}
+          <input data-in="task" placeholder="Adicionar pendência" value="${dv('task')}" autocomplete="off">
+          <select data-ui="owner" aria-label="Responsável pela pendência">
+            <option value="">Sem responsável</option>
+            ${S.members.map((m) => `<option value="${m.id}" ${S.ui.owner === m.id ? 'selected' : ''}>${esc(m.name)}</option>`).join('')}
+          </select>
+          <button class="btn primary" data-act="add-task">Adicionar</button>
         </div>
-        <ul class="tasks">${open.map(taskLi).join('') || '<li class="none">Nada pendente. Lindo! ✨</li>'}</ul>
-        ${done.length ? `<details class="done-list" ${S.ui.showDone ? 'open' : ''}><summary>Feitas (${done.length})</summary><ul class="tasks">${done.map(taskLi).join('')}</ul></details>` : ''}
+        <ul class="tasks">${open.map(taskLi).join('') || '<li class="empty-line">Nenhuma pendência em aberto.</li>'}</ul>
+        ${done.length ? `<details class="done-list" ${S.ui.showDone ? 'open' : ''}><summary>Concluídas (${done.length})</summary><ul class="tasks">${done.map(taskLi).join('')}</ul></details>` : ''}
       </section>
       <section class="block">
-        <div class="block-head"><h4>O que a gente falou</h4></div>
-        <div class="composer">
-          ${memberPicker('speaker', S.ui.speaker)}
-          <textarea data-in="note" rows="2" placeholder="Anota o que foi dito… (Enter salva · Shift+Enter pula linha)">${dv('note')}</textarea>
+        <div class="block-head"><h4>Registro</h4></div>
+        <div class="composer note">
+          <div class="speaker"><span class="lbl">Registrado por</span>${memberPicker('speaker', S.ui.speaker, 'Registrado por')}</div>
+          <textarea data-in="note" rows="2" placeholder="Registrar atualização. Enter para salvar, Shift+Enter para nova linha.">${dv('note')}</textarea>
         </div>
-        <div class="timeline">${timelineHTML(notes)}</div>
+        <div class="log">${timelineHTML(notes)}</div>
       </section>
     </div>`;
   }
-  function statusSeg(st) {
-    return `<div class="seg" role="group" aria-label="Status">${COLUMNS.map((c) => `<button class="${st.column === c.id ? 'on' : ''}" data-act="set-col" data-sid="${st.id}" data-col="${c.id}">${c.name}</button>`).join('')}</div>`;
-  }
 
-  /* ---------- sheet do sticker ---------- */
+  /* ---------- painel lateral do card ---------- */
   function openSticker(id) {
     openId = id;
     renderSheet();
@@ -580,39 +617,39 @@
     if (!st) { closeSheet(); return; }
     const scroll = sh.scrollTop;
     const f = captureFocus(sh);
-    sh.style.setProperty('--paper', paperOf(st));
+    sh.style.setProperty('--pc', projColor(st.projectId));
     sh.innerHTML = `
-      <div class="sheet-top">
-        <div class="sheet-paper"><div class="pin"></div><div class="stamp">${weekShort(st.week)}</div>
-          <div class="proj-label">${esc(projName(st.projectId))}</div>
-          <input class="title-in" data-field="title" data-sid="${st.id}" value="${esc(st.title)}" placeholder="O que é esse sticker?" autocomplete="off">
-          <textarea class="desc-in" data-field="desc" data-sid="${st.id}" rows="1" placeholder="Detalhes (opcional)">${esc(st.desc || '')}</textarea>
+      <div class="sheet-head">
+        <div class="crumbs">${projChip(st.projectId)}<span class="crumb-sep">/</span><span class="wk">${weekShort(st.week)}</span></div>
+        <div class="sheet-actions">
+          <button class="icon-btn" data-act="goto-folder" data-prid="${st.projectId}" title="Linha do tempo do projeto">${I.timeline}</button>
+          <button class="icon-btn" data-act="close-sheet" aria-label="Fechar" title="Fechar (Esc)">${I.close}</button>
         </div>
-        <button class="icon-btn" data-act="close-sheet" aria-label="Fechar" title="Fechar (Esc)">✕</button>
       </div>
-      <div class="fields">
-        <div class="field"><span class="f-lbl">Projeto</span>${projectPicker('set-project', st.projectId)}</div>
-        <div class="field"><span class="f-lbl">Responsáveis</span>${memberPicker('toggle-resp', st.owners, { label: '' })}</div>
-        <div class="field"><span class="f-lbl">Semana</span>${weekStepper('sticker-week', st.week)}</div>
-        <div class="field"><span class="f-lbl">Status</span>${statusSeg(st)}</div>
+      <input class="title-in" data-field="title" data-sid="${st.id}" value="${esc(st.title)}" placeholder="Título do card" autocomplete="off">
+      <textarea class="desc-in" data-field="desc" data-sid="${st.id}" rows="2" placeholder="Adicionar descrição">${esc(st.desc || '')}</textarea>
+      <div class="props">
+        <div class="prop"><span class="p-lbl">Status</span>${statusSeg(st)}</div>
+        <div class="prop"><span class="p-lbl">Projeto</span>${projectPicker('set-project', st.projectId)}</div>
+        <div class="prop"><span class="p-lbl">Responsáveis</span>${memberPicker('toggle-resp', st.owners, 'Responsáveis')}</div>
+        <div class="prop"><span class="p-lbl">Semana</span>${weekStepper('sticker-week', st.week)}</div>
       </div>
       ${workHTML(st)}
-      <div class="sheet-foot"><span class="muted">Criado ${relAge(st.createdAt)}</span>
-        <span><button class="btn ghost" data-act="goto-folder" data-prid="${st.projectId}">📁 Abrir pasta do projeto</button>
-        <button class="btn danger-ghost" data-act="del-sticker" data-sid="${st.id}">Apagar sticker</button></span></div>`;
+      <div class="sheet-foot"><span class="muted">Criado em ${fmtShort(st.createdAt)}${st.doneAt ? ` · Concluído em ${fmtShort(st.doneAt)}` : ''}</span>
+        <button class="btn ghost danger" data-act="del-sticker" data-sid="${st.id}">${I.trash}Excluir card</button></div>`;
     sh.scrollTop = scroll;
     restoreFocus(sh, f);
   }
 
-  /* ---------- novo sticker ---------- */
-  function newSticker(presetProject) {
+  /* ---------- novo card ---------- */
+  function newSticker(presetProject, presetCol) {
     const wk = S.ui.week === 'all' ? thisWeek() : S.ui.week;
     newDraft = {
       title: '',
       projectId: presetProject || S.ui.fProject || S.ui.lastProject || S.projects[0]?.id || '',
       owners: S.ui.fPerson ? [S.ui.fPerson] : [],
       week: wk,
-      column: 'andamento',
+      column: presetCol || 'andamento',
     };
     if (!project(newDraft.projectId)) newDraft.projectId = S.projects[0]?.id || '';
     renderNewModal(true);
@@ -620,18 +657,16 @@
   function renderNewModal(focus) {
     const d = newDraft;
     const m = $('#modal');
-    m.innerHTML = `<div class="modal-card wide" role="dialog" aria-label="Novo sticker">
-      <div class="new-paper" style="--paper:${project(d.projectId)?.color || '#eee'}"><div class="pin"></div><div class="stamp">${weekShort(d.week)}</div>
-        <div class="proj-label">${esc(projName(d.projectId))}</div>
-        <input class="title-in" id="newTitle" value="${esc(d.title)}" placeholder="O que vai ser feito?" autocomplete="off">
+    m.innerHTML = `<div class="modal-card wide" role="dialog" aria-label="Novo card" style="--pc:${projColor(d.projectId)}">
+      <div class="modal-head"><h3>Novo card</h3><button class="icon-btn" data-act="modal-close" aria-label="Fechar">${I.close}</button></div>
+      <input class="title-in boxed" id="newTitle" value="${esc(d.title)}" placeholder="O que precisa ser feito?" autocomplete="off">
+      <div class="props">
+        <div class="prop"><span class="p-lbl">Projeto</span>${projectPicker('new-project', d.projectId)}</div>
+        <div class="prop"><span class="p-lbl">Responsáveis</span>${memberPicker('new-resp', d.owners, 'Responsáveis')}</div>
+        <div class="prop"><span class="p-lbl">Semana</span>${weekStepper('new-week', d.week)}</div>
+        <div class="prop"><span class="p-lbl">Status</span>${statusSeg({ column: d.column }, 'new-col')}</div>
       </div>
-      <div class="fields">
-        <div class="field"><span class="f-lbl">Projeto</span>${projectPicker('new-project', d.projectId)}</div>
-        <div class="field"><span class="f-lbl">Responsáveis</span>${memberPicker('new-resp', d.owners, { label: '' })}</div>
-        <div class="field"><span class="f-lbl">Semana</span>${weekStepper('new-week', d.week)}</div>
-        <div class="field"><span class="f-lbl">Varal</span><div class="seg">${COLUMNS.map((c) => `<button type="button" class="${d.column === c.id ? 'on' : ''}" data-act="new-col" data-col="${c.id}">${c.name}</button>`).join('')}</div></div>
-      </div>
-      <div class="modal-actions"><button class="btn" data-act="modal-close">Cancelar</button><button class="btn primary" data-act="new-create">Pendurar no varal</button></div>
+      <div class="modal-actions"><span class="kbd-hint"><kbd>Enter</kbd> para criar</span><span><button class="btn ghost" data-act="modal-close">Cancelar</button><button class="btn primary" data-act="new-create">Criar card</button></span></div>
     </div>`;
     m.classList.add('open');
     const inp = $('#newTitle');
@@ -641,37 +676,36 @@
   function createFromDraft() {
     const d = newDraft;
     d.title = $('#newTitle').value.trim();
-    if (!d.title) { toast('Dá um nome pro sticker'); $('#newTitle').focus(); return; }
-    if (!d.projectId) { toast('Escolhe um projeto'); return; }
+    if (!d.title) { toast('Informe o título do card'); $('#newTitle').focus(); return; }
+    if (!d.projectId) { toast('Selecione um projeto'); return; }
     const st = {
       id: uid(), title: d.title, desc: '', projectId: d.projectId, owners: d.owners, week: d.week, column: d.column,
       order: S.stickers.filter((x) => x.column === d.column).length, createdAt: now(), doneAt: d.column === 'entregue' ? now() : null,
     };
     S.stickers.push(st);
     S.ui.lastProject = d.projectId;
-    logEvent(st.id, 'Sticker criado');
+    logEvent(st.id, 'Card criado');
     newDraft = null;
     $('#modal').classList.remove('open');
     if (view === 'history') setView('board');
     if (S.ui.week !== 'all' && st.week > S.ui.week) S.ui.week = st.week;
     refresh();
     const c = $(`#board .card[data-id="${st.id}"]`);
-    if (c) {
-      c.closest('.line-scroll').scrollLeft = c.offsetLeft - 60;
+    if (c && view === 'board') {
+      c.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
       c.classList.add('landed');
       c.addEventListener('animationend', () => c.classList.remove('landed'), { once: true });
     }
-    if (!st.owners.length) toast('Pendurado! Ninguém ficou responsável ainda 👀');
-    else toast('Pendurado no varal 🧺');
+    toast(st.owners.length ? 'Card criado' : 'Card criado sem responsável');
   }
 
-  /* ---------- reunião rápida ---------- */
+  /* ---------- reunião ---------- */
   function startMeeting() {
     if (S.activeMeeting) { renderDaily(); return; }
     const order = S.stickers.filter((s) => visible(s) && s.column !== 'entregue')
       .sort((a, b) => projName(a.projectId).localeCompare(projName(b.projectId)) || COL_RANK[a.column] - COL_RANK[b.column] || a.order - b.order)
       .map((s) => s.id);
-    if (!order.length) { toast('Nenhum sticker em aberto nesse filtro 🙂'); return; }
+    if (!order.length) { toast('Nenhum card em aberto para os filtros atuais'); return; }
     closeSheet();
     summaryId = null;
     S.activeMeeting = { startedAt: now(), idx: 0, order };
@@ -683,12 +717,12 @@
     const el = (now() - d.startedAt) / 1000;
     const rem = MEET_SECS - el;
     const over = rem < 0;
-    const C = 2 * Math.PI * 20;
+    const C = 2 * Math.PI * 15;
     const frac = Math.min(1, el / MEET_SECS);
     const s = Math.abs(Math.floor(rem));
     const txt = `${over ? '+' : ''}${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
-    return `<svg viewBox="0 0 48 48" class="ring ${over ? 'over' : rem < 120 ? 'warn' : ''}"><circle cx="24" cy="24" r="20" class="trk"/><circle cx="24" cy="24" r="20" class="prog" stroke-dasharray="${C.toFixed(2)}" stroke-dashoffset="${(C * (1 - frac)).toFixed(2)}"/></svg>
-      <div class="t-txt"><b>${txt}</b><span>${over ? `passou dos ${MEET_SECS / 60} min` : 'restantes'}</span></div>`;
+    return `<svg viewBox="0 0 36 36" class="ring ${over ? 'over' : rem < 120 ? 'warn' : ''}"><circle cx="18" cy="18" r="15" class="trk"/><circle cx="18" cy="18" r="15" class="prog" stroke-dasharray="${C.toFixed(2)}" stroke-dashoffset="${(C * (1 - frac)).toFixed(2)}"/></svg>
+      <div class="t-txt"><b>${txt}</b><span>${over ? 'tempo excedido' : 'restantes'}</span></div>`;
   }
   function renderDaily() {
     const el = $('#daily');
@@ -708,42 +742,48 @@
     const sameStage = st.id === lastStageKey;
     lastStageKey = st.id;
     let lastProj = null;
+    const pct = Math.round(((d.idx + 1) / d.order.length) * 100);
     el.classList.remove('hidden');
     el.innerHTML = `
-      <div class="daily-top">
+      <header class="m-top">
+        <div class="m-title"><span class="eyebrow">Reunião semanal · ${weekLabel(weekOf(d.startedAt))}</span><h2>${cap(fmtDay(d.startedAt))}</h2></div>
+        <div class="m-progress"><span>${d.idx + 1} de ${d.order.length}</span><div class="mini-prog"><i style="width:${pct}%"></i></div></div>
         <div class="timer" id="timer">${timerHTML()}</div>
-        <div class="daily-title"><div class="eyebrow">Reunião · ${weekLabel(weekOf(d.startedAt))} · ${fmtDay(d.startedAt)}</div><h2>${d.idx + 1} de ${d.order.length}</h2></div>
-        <div class="dots">${d.order.map((id, i) => `<button class="dot ${i === d.idx ? 'on' : i < d.idx ? 'past' : ''}" data-act="meet-go" data-i="${i}" title="${esc(stk(id).title)}"></button>`).join('')}</div>
-        <div class="spacer"></div>
-        <button class="btn ghost" data-act="meet-cancel">Descartar</button>
-        <button class="btn primary" data-act="meet-end">Encerrar reunião</button>
-      </div>
-      <div class="daily-body">
-        <nav class="queue" aria-label="Stickers da reunião">${d.order.map((id, i) => {
-          const q = stk(id); const n = openTasks(id).length;
-          const head = q.projectId !== lastProj ? `<div class="q-proj">${esc(projName(q.projectId))}</div>` : '';
+        <div class="m-actions">
+          <button class="btn ghost" data-act="meet-cancel">Descartar</button>
+          <button class="btn primary" data-act="meet-end">Encerrar reunião</button>
+        </div>
+      </header>
+      <div class="m-body">
+        <nav class="queue" aria-label="Pauta">${d.order.map((id, i) => {
+          const q = stk(id);
+          const head = q.projectId !== lastProj ? `<div class="q-proj">${projChip(q.projectId)}</div>` : '';
           lastProj = q.projectId;
-          return `${head}<button class="q-item ${i === d.idx ? 'on' : i < d.idx ? 'past' : ''}" style="--paper:${paperOf(q)}" data-act="meet-go" data-i="${i}"><b>${esc(q.title)}</b><small>${esc(ownerNames(q).join(', ') || 'sem responsável')}${n ? ' · ' + plural(n, 'pendência', 'pendências') : ''}</small></button>`;
+          return `${head}<button class="q-item ${i === d.idx ? 'on' : i < d.idx ? 'past' : ''}" data-act="meet-go" data-i="${i}">
+            <span class="q-st" style="--st:${col(q.column).color}"></span>
+            <span class="q-txt"><b>${esc(q.title)}</b><small>${esc(ownerNames(q).join(', ') || 'Sem responsável')}</small></span>
+            ${i < d.idx ? `<span class="q-ok">${I.check}</span>` : ''}</button>`;
         }).join('')}</nav>
         <section class="stage">
-          <div class="stage-card ${anim}" style="--paper:${paperOf(st)}">
-            <div class="pin"></div><div class="stamp">${weekShort(st.week)}</div>
+          <div class="stage-card ${anim}" data-sid="${st.id}" style="--pc:${projColor(st.projectId)}">
             <div class="stage-head">
-              <div><div class="proj-label">${esc(projName(st.projectId))}</div><h1>${esc(st.title)}</h1></div>
-              ${statusSeg(st)}
+              <div class="crumbs">${projChip(st.projectId)}<span class="crumb-sep">/</span><span class="wk">${weekLabel(st.week)}</span></div>
+              <h1>${esc(st.title)}</h1>
               ${st.desc ? `<p class="desc">${esc(st.desc)}</p>` : ''}
             </div>
-            <div class="field resp-field"><span class="f-lbl">Responsáveis</span>${memberPicker('toggle-resp', st.owners, { label: '' })}</div>
+            <div class="props">
+              <div class="prop"><span class="p-lbl">Status</span>${statusSeg(st)}</div>
+              <div class="prop"><span class="p-lbl">Responsáveis</span>${memberPicker('toggle-resp', st.owners, 'Responsáveis')}</div>
+            </div>
             ${workHTML(st)}
           </div>
           <div class="stage-nav">
-            <button class="btn" data-act="meet-prev" ${d.idx === 0 ? 'disabled' : ''}>← Anterior</button>
-            <span class="kbd-hint"><kbd>←</kbd> <kbd>→</kbd> pra navegar</span>
-            <button class="btn primary" data-act="${last ? 'meet-end' : 'meet-next'}">${last ? 'Finalizar e ver resumo ✓' : 'Próximo →'}</button>
+            <button class="btn" data-act="meet-prev" ${d.idx === 0 ? 'disabled' : ''}>${I.left}Anterior</button>
+            <span class="kbd-hint"><kbd>←</kbd><kbd>→</kbd> navegar</span>
+            <button class="btn primary" data-act="${last ? 'meet-end' : 'meet-next'}">${last ? 'Finalizar e ver resumo' : 'Próximo' + I.right}</button>
           </div>
         </section>
       </div>`;
-    el.querySelector('.stage-card').dataset.sid = st.id;
     if (sameStage) $('.stage', el).scrollTop = stageScroll;
     if (f) restoreFocus(el, f);
     else if (anim && !('ontouchstart' in window)) setTimeout(() => $('[data-in="note"]', el)?.focus({ preventScroll: true }), 50);
@@ -765,27 +805,25 @@
     summaryId = rec.id;
     lastStageKey = '';
     refresh();
-    confetti(innerWidth / 2, 110, 60);
   }
 
-  /* ---------- resumo (reunião ou semana) ---------- */
+  /* ---------- resumos ---------- */
   function buildSummary(from, to, baseIds) {
     const inWin = (ts) => ts && ts >= from && ts <= to;
     const ids = [...baseIds];
     const touch = (sid) => { if (!ids.includes(sid)) ids.push(sid); };
-    S.notes.forEach((n) => inWin(n.ts) && n.text !== 'Sticker criado' && touch(n.stickerId));
+    S.notes.forEach((n) => inWin(n.ts) && !/criado$/i.test(n.text) && touch(n.stickerId));
     S.tasks.forEach((t) => (inWin(t.createdAt) || inWin(t.doneAt)) && touch(t.stickerId));
     S.stickers.forEach((s) => inWin(s.doneAt) && touch(s.id));
-    const who = (id) => member(id)?.name || 'Alguém';
+    const who = (id) => member(id)?.name || '—';
     const items = ids.map(stk).filter(Boolean).map((s) => ({
-      id: s.id, title: s.title, projectId: s.projectId, project: projName(s.projectId), color: paperOf(s), column: s.column, week: s.week,
+      id: s.id, title: s.title, projectId: s.projectId, project: projName(s.projectId), color: projColor(s.projectId), column: s.column, week: s.week,
       owners: ownerNames(s), ownerIds: [...s.owners],
-      delivered: inWin(s.doneAt),
+      delivered: !!inWin(s.doneAt),
       notes: S.notes.filter((n) => n.stickerId === s.id && n.kind === 'note' && inWin(n.ts)).sort((a, b) => a.ts - b.ts).map((n) => ({ who: who(n.authorId), text: n.text })),
       moves: S.notes.filter((n) => n.stickerId === s.id && n.kind === 'event' && n.text.startsWith('Movido') && inWin(n.ts)).map((n) => n.text),
       done: S.tasks.filter((t) => t.stickerId === s.id && inWin(t.doneAt)).map((t) => ({ text: t.text, who: t.ownerId ? who(t.ownerId) : '' })),
       created: S.tasks.filter((t) => t.stickerId === s.id && inWin(t.createdAt) && !t.doneAt).map((t) => ({ text: t.text, who: t.ownerId ? who(t.ownerId) : '' })),
-      open: openTasks(s.id).length,
     }));
     const groups = [];
     items.sort((a, b) => a.project.localeCompare(b.project) || COL_RANK[a.column] - COL_RANK[b.column]).forEach((it) => {
@@ -793,14 +831,13 @@
       if (!g) { g = { projectId: it.projectId, name: it.project, color: it.color, items: [] }; groups.push(g); }
       g.items.push(it);
     });
-    // Responsáveis: cada pessoa com os stickers que são dela
     const owners = [];
     S.members.forEach((m) => {
       const mine = items.filter((it) => it.ownerIds.includes(m.id));
       if (mine.length) owners.push({ who: m.name, color: m.color, items: mine.map((it) => ({ title: it.title, project: it.project, column: it.column })) });
     });
     const orphan = items.filter((it) => !it.ownerIds.length);
-    if (orphan.length) owners.push({ who: 'Sem responsável', color: '#8e8e93', items: orphan.map((it) => ({ title: it.title, project: it.project, column: it.column })) });
+    if (orphan.length) owners.push({ who: 'Sem responsável', color: '#94a3b8', items: orphan.map((it) => ({ title: it.title, project: it.project, column: it.column })) });
     items.forEach((it) => { delete it.ownerIds; });
     return {
       groups, owners,
@@ -813,60 +850,62 @@
       },
     };
   }
-  const stat = (n, l) => `<div class="stat"><b>${n}</b><span>${l}</span></div>`;
-  const colTag = (c) => `<span class="tag col-${c}">${colName(c)}</span>`;
+  const kpi = (n, l) => `<div class="kpi"><b>${n}</b><span>${l}</span></div>`;
   function summaryHTML(s) {
+    const t = s.totals;
     return `
-      <div class="stats">${stat(s.totals.stickers, 'stickers')}${stat(s.totals.delivered, 'entregues')}${stat(s.totals.done, 'pendências resolvidas')}${stat(s.totals.notes, 'anotações')}</div>
-      ${s.groups.length ? '' : '<p class="muted">Nada aconteceu aqui ainda.</p>'}
-      ${s.groups.map((g) => `<div class="sum-group">
-        <h3 class="sum-gtitle"><i style="--paper:${g.color}"></i>${esc(g.name)} <span class="muted">· ${plural(g.items.length, 'sticker', 'stickers')}</span></h3>
-        <div class="sum-projects">${g.items.map((it) => {
-          const quiet = !it.notes.length && !it.done.length && !it.created.length && !it.moves.length;
-          return `<div class="sum-proj" style="--paper:${it.color};--tilt:${(tiltOf(it.id) * 0.6).toFixed(2)}deg">
-            <div class="stamp">${weekShort(it.week)}</div>
-            <div class="sum-proj-head"><h4>${esc(it.title)}</h4></div>
-            <div class="sum-meta">${colTag(it.column)}<span class="sum-owners">👤 ${esc(it.owners.join(', ') || 'sem responsável')}</span></div>
-            ${it.moves.length ? `<p class="sum-move">${it.moves.map(esc).join(' · ')}</p>` : ''}
-            ${it.notes.length ? `<ul>${it.notes.map((n) => `<li><b>${esc(n.who)}:</b> ${esc(n.text)}</li>`).join('')}</ul>` : ''}
-            ${it.done.length ? `<ul class="sum-done">${it.done.map((t) => `<li>✓ ${esc(t.text)}</li>`).join('')}</ul>` : ''}
-            ${it.created.length ? `<ul class="sum-new">${it.created.map((t) => `<li>＋ ${esc(t.text)}${t.who ? ` <small>(${esc(t.who)})</small>` : ''}</li>`).join('')}</ul>` : ''}
-            ${quiet ? '<p class="quiet">Sem novidades.</p>' : ''}
-          </div>`; }).join('')}</div></div>`).join('')}
-      ${s.owners.length ? `<div class="owners"><h3>Responsáveis</h3><div class="owner-grid">${s.owners.map((o) => `
-        <div class="owner"><div class="owner-head"><span class="av sm" style="--c:${o.color}">${esc(initials(o.who))}</span>${esc(o.who)} <span class="muted">· ${o.items.length}</span></div>
-        <ul>${o.items.map((i) => `<li>${esc(i.title)} <small>— ${esc(i.project)} · ${colName(i.column)}</small></li>`).join('')}</ul></div>`).join('')}</div></div>` : ''}`;
+      <div class="kpis">${kpi(t.stickers, 'cards')}${kpi(t.delivered, 'concluídos')}${kpi(t.done, 'pendências resolvidas')}${kpi(t.created, 'novas pendências')}${kpi(t.notes, 'registros')}</div>
+      ${s.groups.length ? '' : '<p class="empty-line">Sem movimentações neste período.</p>'}
+      ${s.groups.map((g) => `<section class="sum-proj" style="--pc:${g.color}">
+        <header><i class="pdot"></i><b>${esc(g.name)}</b><span class="muted">${plural(g.items.length, 'card', 'cards')}</span></header>
+        ${g.items.map((it) => {
+          const details = [
+            ...it.moves.map((m) => `<li class="d-move">${esc(m)}</li>`),
+            ...it.notes.map((n) => `<li class="d-note"><b>${esc(n.who)}:</b> ${esc(n.text)}</li>`),
+            ...it.done.map((x) => `<li class="d-done">${esc(x.text)}${x.who ? ` <small>${esc(x.who)}</small>` : ''}</li>`),
+            ...it.created.map((x) => `<li class="d-new">${esc(x.text)}${x.who ? ` <small>${esc(x.who)}</small>` : ''}</li>`),
+          ];
+          return `<div class="sum-row">
+            <div class="sum-main"><span class="wk">${weekShort(it.week)}</span><b>${esc(it.title)}</b>${pill(it.column)}<span class="sum-owners">${esc(it.owners.join(', ') || 'Sem responsável')}</span></div>
+            ${details.length ? `<ul class="sum-details">${details.join('')}</ul>` : '<p class="sum-quiet">Sem atualizações.</p>'}
+          </div>`;
+        }).join('')}
+      </section>`).join('')}
+      ${s.owners.length ? `<section class="resp"><h3>Responsáveis</h3><div class="resp-grid">${s.owners.map((o) => `
+        <div class="resp-card"><header><span class="av sm" style="--c:${o.color}">${esc(initials(o.who))}</span><b>${esc(o.who)}</b><span class="muted">${o.items.length}</span></header>
+        <ul>${o.items.map((i) => `<li><span>${esc(i.title)}<small>${esc(i.project)}</small></span>${pill(i.column)}</li>`).join('')}</ul></div>`).join('')}</div></section>` : ''}`;
   }
   function summaryText(title, s) {
-    const L = [title, `🧺 ${s.totals.stickers} stickers · ✅ ${s.totals.delivered} entregues · ✔️ ${s.totals.done} pendências resolvidas · 📝 ${s.totals.notes} anotações`, ''];
+    const t = s.totals;
+    const L = [title, `${t.stickers} cards · ${t.delivered} concluídos · ${t.done} pendências resolvidas · ${t.created} novas · ${t.notes} registros`, ''];
     for (const g of s.groups) {
-      L.push(`*${g.name}*`);
+      L.push(g.name.toUpperCase());
       for (const it of g.items) {
-        L.push(`  ▸ ${it.title} — ${colName(it.column)} — ${it.owners.join(', ') || 'sem responsável'} (${weekShort(it.week)})`);
-        it.moves.forEach((m) => L.push(`      ↪ ${m}`));
-        it.notes.forEach((n) => L.push(`      • ${n.who}: ${n.text.replace(/\n/g, ' ')}`));
-        it.done.forEach((t) => L.push(`      ✅ ${t.text}`));
-        it.created.forEach((t) => L.push(`      🆕 ${t.text}${t.who ? ` (${t.who})` : ''}`));
+        L.push(`- ${it.title} | ${colName(it.column)} | ${it.owners.join(', ') || 'Sem responsável'} | ${weekShort(it.week)}`);
+        it.moves.forEach((m) => L.push(`    ${m}`));
+        it.notes.forEach((n) => L.push(`    ${n.who}: ${n.text.replace(/\n/g, ' ')}`));
+        it.done.forEach((x) => L.push(`    [x] ${x.text}`));
+        it.created.forEach((x) => L.push(`    [ ] ${x.text}${x.who ? ` (${x.who})` : ''}`));
       }
       L.push('');
     }
     if (s.owners.length) {
-      L.push('*Responsáveis*');
-      s.owners.forEach((o) => L.push(`  ${o.who}: ${o.items.map((i) => `${i.title} (${colName(i.column)})`).join('; ')}`));
+      L.push('RESPONSÁVEIS');
+      s.owners.forEach((o) => L.push(`- ${o.who}: ${o.items.map((i) => `${i.title} (${colName(i.column)})`).join('; ')}`));
     }
     return L.join('\n').trim();
   }
   async function copyText(txt) {
-    try { await navigator.clipboard.writeText(txt); toast('Resumo copiado! Cola no chat 📋'); }
+    try { await navigator.clipboard.writeText(txt); toast('Resumo copiado para a área de transferência'); }
     catch (e) {
       const ta = document.createElement('textarea'); ta.value = txt; document.body.appendChild(ta); ta.select();
-      try { document.execCommand('copy'); toast('Resumo copiado! 📋'); } catch (e2) { toast('Não consegui copiar 😕'); }
+      try { document.execCommand('copy'); toast('Resumo copiado para a área de transferência'); } catch (e2) { toast('Não foi possível copiar'); }
       ta.remove();
     }
   }
   function meetingTitle(rec) {
     const mins = Math.max(1, Math.round((rec.endedAt - rec.startedAt) / 60000));
-    return `*Reunião — ${weekLabel(rec.week)} · ${fmtDay(rec.startedAt)}* (${mins} min)`;
+    return `Reunião semanal — ${weekLabel(rec.week)} · ${fmtDay(rec.startedAt)} (${mins} min)`;
   }
   function renderSummaryScreen() {
     const el = $('#daily');
@@ -875,17 +914,19 @@
     const mins = Math.max(1, Math.round((rec.endedAt - rec.startedAt) / 60000));
     el.classList.remove('hidden');
     el.innerHTML = `
-      <div class="daily-top"><div class="daily-title"><div class="eyebrow">Reunião encerrada · ${mins} min ${mins <= MEET_SECS / 60 ? '⚡️ no tempo!' : ''}</div></div>
-        <div class="spacer"></div><button class="btn" data-act="copy-meeting" data-did="${rec.id}">📋 Copiar resumo</button>
+      <header class="m-top">
+        <div class="m-title"><span class="eyebrow">Reunião encerrada · ${weekLabel(rec.week)}</span><h2>Resumo da reunião</h2></div>
+        <div class="m-stat">${I.timer}<span>${mins} min${mins <= MEET_SECS / 60 ? ' · dentro do tempo' : ''}</span></div>
+        <div class="m-actions"><button class="btn" data-act="copy-meeting" data-did="${rec.id}">${I.copy}Copiar resumo</button>
         <button class="btn primary" data-act="summary-close">Fechar</button></div>
+      </header>
       <div class="summary-wrap"><div class="summary-inner">
-        <h1>Resumo da reunião</h1>
-        <p class="muted">${weekLabel(rec.week)} · ${fmtDay(rec.startedAt)}. Fica salvo no Histórico, dentro da semana.</p>
+        <p class="muted">${cap(fmtDay(rec.startedAt))}, ${fmtTime(rec.startedAt)}. Este resumo fica disponível no Histórico.</p>
         ${summaryHTML(rec.summary)}
       </div></div>`;
   }
 
-  /* ---------- histórico por semana ---------- */
+  /* ---------- histórico ---------- */
   function weeksWithActivity() {
     const set = new Set([thisWeek()]);
     S.stickers.forEach((s) => { set.add(s.week); if (s.doneAt) set.add(weekOf(s.doneAt)); });
@@ -894,201 +935,158 @@
     S.meetings.forEach((m) => set.add(m.week));
     return [...set].filter((k) => k <= thisWeek()).sort().reverse();
   }
-  function weekSummary(k) {
-    return buildSummary(weekStart(k), weekEnd(k), S.stickers.filter((s) => s.week === k).map((s) => s.id));
-  }
+  const weekSummary = (k) => buildSummary(weekStart(k), weekEnd(k), S.stickers.filter((s) => s.week === k).map((s) => s.id));
   function renderHistory() {
     const el = $('#history');
-    const weeks = weeksWithActivity();
     if (!S.ui.histOpen) S.ui.histOpen = thisWeek();
-    el.innerHTML = `<div class="hist-wrap">
-      <div class="hist-head"><h1>Histórico</h1><p class="muted">O que aconteceu em cada semana · ${plural(S.meetings.length, 'reunião registrada', 'reuniões registradas')}</p></div>
-      ${weeks.map((k) => {
-        const s = weekSummary(k);
-        const meets = S.meetings.filter((m) => m.week === k);
-        const t = s.totals;
-        return `<details class="hist-item glass" data-week="${k}" ${S.ui.histOpen === k ? 'open' : ''}>
-          <summary><span class="h-week">${weekShort(k)}</span><span class="h-date"><b>${weekLabel(k)}</b>${k === thisWeek() ? ' · semana atual' : ''}<small>${weekRange(k)}</small></span>
-            <span class="h-meta">🧺 ${t.stickers} · ✅ ${t.delivered} entregues · ✔️ ${t.done} · 📝 ${t.notes} · 🗣 ${meets.length}</span></summary>
-          <div class="hist-body">
-            ${summaryHTML(s)}
-            ${meets.length ? `<div class="owners"><h3>Reuniões da semana</h3><div class="meet-list">${meets.map((m) => {
-              const mins = Math.max(1, Math.round((m.endedAt - m.startedAt) / 60000));
-              return `<div class="meet-row"><span><b>${fmtDay(m.startedAt)}</b> · ${fmtTime(m.startedAt)} · ${mins} min · ${plural(m.summary.totals.stickers, 'sticker', 'stickers')}</span>
-                <span><button class="btn small" data-act="view-meeting" data-did="${m.id}">Ver</button>
-                <button class="btn small" data-act="copy-meeting" data-did="${m.id}">📋</button>
-                <button class="btn small danger-ghost" data-act="del-meeting" data-did="${m.id}" aria-label="Apagar">✕</button></span></div>`;
-            }).join('')}</div></div>` : ''}
-            <div class="summary-actions"><button class="btn" data-act="copy-week" data-week="${k}">📋 Copiar resumo da semana</button></div>
-          </div>
-        </details>`;
-      }).join('')}
-    </div>`;
+    el.innerHTML = `<div class="page">${weeksWithActivity().map((k) => {
+      const s = weekSummary(k);
+      const meets = S.meetings.filter((m) => m.week === k);
+      const t = s.totals;
+      return `<details class="hweek" data-week="${k}" ${S.ui.histOpen === k ? 'open' : ''}>
+        <summary>
+          <span class="chev">${I.right}</span>
+          <span class="h-badge">${weekShort(k)}</span>
+          <span class="h-title"><b>${weekLabel(k)}</b><small>${weekRange(k)}${k === thisWeek() ? ' · semana atual' : ''}</small></span>
+          <span class="h-kpis"><span><b>${t.stickers}</b> cards</span><span><b>${t.delivered}</b> concluídos</span><span><b>${t.done}</b> pendências</span><span><b>${meets.length}</b> ${meets.length === 1 ? 'reunião' : 'reuniões'}</span></span>
+        </summary>
+        <div class="h-body">
+          ${summaryHTML(s)}
+          ${meets.length ? `<section class="resp"><h3>Reuniões</h3><div class="meet-list">${meets.map((m) => {
+            const mins = Math.max(1, Math.round((m.endedAt - m.startedAt) / 60000));
+            return `<div class="meet-row"><span><b>${cap(fmtDay(m.startedAt))}</b><small>${fmtTime(m.startedAt)} · ${mins} min · ${plural(m.summary.totals.stickers, 'card', 'cards')}</small></span>
+              <span class="row-actions"><button class="btn sm" data-act="view-meeting" data-did="${m.id}">Ver resumo</button>
+              <button class="icon-btn" data-act="copy-meeting" data-did="${m.id}" title="Copiar resumo">${I.copy}</button>
+              <button class="icon-btn danger" data-act="del-meeting" data-did="${m.id}" title="Excluir registro">${I.trash}</button></span></div>`;
+          }).join('')}</div></section>` : ''}
+          <div class="h-actions"><button class="btn" data-act="copy-week" data-week="${k}">${I.copy}Copiar resumo da semana</button></div>
+        </div>
+      </details>`;
+    }).join('')}</div>`;
   }
 
-  /* ---------- cadastros (pessoas e projetos) ---------- */
-  function openRegistry() {
-    const m = $('#modal');
-    const used = (pid) => S.stickers.filter((s) => s.projectId === pid).length;
-    m.innerHTML = `<div class="modal-card wide" role="dialog" aria-label="Pessoas e projetos">
-      <h3>Pessoas e projetos</h3>
-      <p>Os pré-prontos vêm do <code>config.js</code>. Aqui dá pra ajustar só neste navegador. Clica na bolinha pra trocar a cor.</p>
-      <div class="reg-grid">
-        <section><h4 class="sec-title">Pessoas</h4>
-          ${S.members.map((mm) => `<div class="member-row">
-            <button class="av" style="--c:${mm.color}" data-act="member-color" data-mid="${mm.id}" aria-label="Trocar cor">${esc(initials(mm.name))}</button>
-            <input value="${esc(mm.name)}" data-member="${mm.id}" placeholder="Nome">
-            <button class="x" style="opacity:.7" data-act="member-del" data-mid="${mm.id}" aria-label="Remover">✕</button></div>`).join('')}
-          <button class="btn small" data-act="member-add">＋ Pessoa</button>
-        </section>
-        <section><h4 class="sec-title">Projetos</h4>
-          ${S.projects.map((p) => `<div class="member-row">
-            <button class="paper-dot" style="--paper:${p.color}" data-act="project-color" data-prid="${p.id}" aria-label="Trocar cor"></button>
-            <input value="${esc(p.name)}" data-projname="${p.id}" placeholder="Nome do projeto">
-            <span class="muted small-n" title="stickers">${used(p.id) || ''}</span>
-            <button class="x" style="opacity:.7" data-act="project-del" data-prid="${p.id}" aria-label="Remover">✕</button></div>`).join('')}
-          <button class="btn small" data-act="project-add">＋ Projeto</button>
-        </section>
-      </div>
-      <div class="modal-actions"><span></span><button class="btn primary" data-act="modal-close">Pronto</button></div>
-    </div>`;
-    m.classList.add('open');
-  }
-  function closeModal() { newDraft = null; $('#modal').classList.remove('open'); refresh(); }
-
-  /* ---------- pastas: sequência de papéis amarrados por barbante ---------- */
-  let folderAnim = false;
+  /* ---------- projetos: linha do tempo ---------- */
   const stickersOf = (pid) => S.stickers
     .filter((s) => (pid === '_none' ? !project(s.projectId) : s.projectId === pid))
     .sort((a, b) => a.week.localeCompare(b.week) || a.createdAt - b.createdAt);
   function folderList() {
     const list = S.projects.map((p) => ({ id: p.id, name: p.name, color: p.color }));
-    if (S.stickers.some((s) => !project(s.projectId))) list.push({ id: '_none', name: 'Sem projeto', color: '#ececec' });
+    if (S.stickers.some((s) => !project(s.projectId))) list.push({ id: '_none', name: 'Sem projeto', color: '#94a3b8' });
     return list;
+  }
+  const lastActivity = (ss) => Math.max(0, ...ss.map((s) => s.createdAt), ...S.notes.filter((n) => ss.some((s) => s.id === n.stickerId)).map((n) => n.ts));
+  function stackBar(ss) {
+    const total = ss.length || 1;
+    return `<div class="stackbar">${['entregue', 'andamento', 'travado', 'fila'].map((c) => {
+      const n = ss.filter((s) => s.column === c).length;
+      return n ? `<i style="--st:${col(c).color};width:${(n / total) * 100}%" title="${colName(c)}: ${n}"></i>` : '';
+    }).join('')}</div>`;
   }
   function renderFolders() {
     const el = $('#projects');
     if (S.ui.folder && folderList().some((f) => f.id === S.ui.folder)) { renderFolder(S.ui.folder); return; }
     S.ui.folder = null;
     const anim = folderAnim; folderAnim = false;
-    el.innerHTML = `<div class="folders-wrap">
-      <div class="hist-head"><h1>Pastas</h1><p class="muted">Abre a pasta de um projeto pra puxar todos os papéis dele, em sequência.</p></div>
-      <div class="folders ${anim ? 'anim' : ''}">${folderList().map((p, i) => {
-        const ss = stickersOf(p.id);
-        const done = ss.filter((s) => s.column === 'entregue').length;
-        const peek = ss.slice(-3);
-        const weeks = ss.length ? (ss[0].week === ss[ss.length - 1].week ? weekShort(ss[0].week) : `${weekShort(ss[0].week)} → ${weekShort(ss[ss.length - 1].week)}`) : 'vazia';
-        return `<button class="folder" data-act="open-folder" data-prid="${p.id}" style="--paper:${p.color};--n:${i}" aria-label="Abrir pasta ${esc(p.name)}">
-          <div class="folder-back"></div>
-          <div class="folder-papers">${peek.map((s, j) => `<div class="peek" style="--j:${j};--tilt:${tiltOf(s.id)}deg;--paper:${p.color}"><span>${esc(trunc(s.title, 30))}</span></div>`).join('')}</div>
-          <div class="folder-front">
-            <b>${esc(p.name)}</b>
-            <span>${plural(ss.length, 'papel', 'papéis')} · ${done} ${done === 1 ? 'entregue' : 'entregues'}</span>
-            <div class="prog"><i style="width:${ss.length ? Math.round((done / ss.length) * 100) : 0}%"></i></div>
-            <small>${weeks}</small>
-          </div>
-        </button>`;
-      }).join('')}</div></div>`;
+    el.innerHTML = `<div class="page"><div class="ptiles ${anim ? 'anim' : ''}">${folderList().map((p, i) => {
+      const ss = stickersOf(p.id);
+      const cnt = (c) => ss.filter((s) => s.column === c).length;
+      const people = [...new Set(ss.flatMap((s) => s.owners))].map(member).filter(Boolean);
+      const range = ss.length ? (ss[0].week === ss[ss.length - 1].week ? weekShort(ss[0].week) : `${weekShort(ss[0].week)} – ${weekShort(ss[ss.length - 1].week)}`) : '—';
+      const la = lastActivity(ss);
+      return `<button class="ptile" data-act="open-folder" data-prid="${p.id}" style="--pc:${p.color};--n:${i}">
+        <header><i class="pdot"></i><b>${esc(p.name)}</b><span class="wk">${range}</span></header>
+        <div class="pt-kpis"><div><b>${ss.length}</b><span>cards</span></div><div><b>${cnt('entregue')}</b><span>concluídos</span></div><div><b>${cnt('andamento')}</b><span>em andamento</span></div><div><b class="${cnt('travado') ? 'warn' : ''}">${cnt('travado')}</b><span>bloqueados</span></div></div>
+        ${stackBar(ss)}
+        <footer>${avatars(people, 'xs')}<span class="muted">${la ? 'Atualizado ' + relAge(la) : 'Sem atividade'}</span><span class="go">${I.right}</span></footer>
+      </button>`;
+    }).join('')}</div></div>`;
   }
   function renderFolder(pid) {
     const el = $('#projects');
     const f = folderList().find((x) => x.id === pid);
     const ss = stickersOf(pid);
     const anim = folderAnim; folderAnim = false;
-    const count = (c) => ss.filter((s) => s.column === c).length;
-    const done = count('entregue');
+    const cnt = (c) => ss.filter((s) => s.column === c).length;
     const people = [...new Set(ss.flatMap((s) => s.owners))].map(member).filter(Boolean);
-    const pct = ss.length ? Math.round((done / ss.length) * 100) : 0;
-    let lastWeek = null;
-    let side = 0;
-    const items = ss.map((s, i) => {
-      let head = '';
-      if (s.week !== lastWeek) {
-        head = `<div class="t-week"><span class="t-knot" data-knot></span><b>${weekLabel(s.week)}</b><small>${weekRange(s.week)}</small></div>`;
-        lastWeek = s.week;
-      }
-      const open = openTasks(s.id).length;
-      const resolved = S.tasks.filter((t) => t.stickerId === s.id && t.doneAt).length;
-      const notes = S.notes.filter((n) => n.stickerId === s.id && n.kind === 'note').sort((a, b) => b.ts - a.ts);
-      const owners = s.owners.map(member).filter(Boolean);
-      const r = side++ % 2 ? 'r' : 'l';
-      return head + `<article class="t-paper side-${r}" data-act="open-sticker" data-id="${s.id}" style="--paper:${f.color};--tilt:${(tiltOf(s.id) * 1.4).toFixed(2)}deg;--n:${i}" tabindex="0">
-        <span class="t-knot" data-knot></span>
-        <div class="stamp">${weekShort(s.week)}</div>
-        <div class="t-step">#${i + 1}</div>
-        <h3>${esc(s.title || 'Sem título')}</h3>
-        <div class="sum-meta">${colTag(s.column)}</div>
-        <div class="owners-line">${owners.length ? owners.map((m) => `<span class="owner-tag">${avatar(m, 'sm')}${esc(m.name)}</span>`).join('') : '<span class="no-owner">sem responsável</span>'}</div>
-        ${notes[0] ? `<p class="last"><b>${esc(member(notes[0].authorId)?.name || 'Alguém')}:</b> ${esc(trunc(notes[0].text, 140))}</p>` : ''}
-        <div class="t-foot">
-          <span>criado ${fmtShort(s.createdAt)}${s.doneAt ? ` · entregue ${fmtShort(s.doneAt)}` : ''}</span>
-          <span>${resolved ? `✓ ${resolved}` : ''}${resolved && open ? ' · ' : ''}${open ? `${open} aberta${open > 1 ? 's' : ''}` : ''}${notes.length ? ` · 📝 ${notes.length}` : ''}</span>
+    const pct = ss.length ? Math.round((cnt('entregue') / ss.length) * 100) : 0;
+    const weeks = [];
+    ss.forEach((s) => { let g = weeks.find((w) => w.k === s.week); if (!g) { g = { k: s.week, items: [] }; weeks.push(g); } g.items.push(s); });
+    let idx = 0;
+    el.innerHTML = `<div class="page project-page" style="--pc:${f.color}">
+      <section class="p-hero">
+        <div class="p-hero-main">
+          <div class="p-name"><i class="pdot lg"></i><h2>${esc(f.name)}</h2>${ss.length ? `<span class="wk">${weekShort(ss[0].week)} – ${weekShort(ss[ss.length - 1].week)}</span>` : ''}</div>
+          <div class="p-progress"><div class="p-pct"><b>${pct}%</b><span>concluído</span></div>${stackBar(ss)}</div>
         </div>
-      </article>`;
-    }).join('');
-    el.innerHTML = `<div class="folder-open">
-      <div class="fo-head">
-        <button class="btn" data-act="close-folder">‹ Pastas</button>
-        <div class="fo-title" style="--paper:${f.color}">
-          <div class="fo-tab"></div>
-          <div class="fo-body">
-            <div class="fo-name"><h1>${esc(f.name)}</h1><span class="muted">${ss.length ? `${weekShort(ss[0].week)} → ${weekShort(ss[ss.length - 1].week)}` : ''}</span></div>
-            <div class="fo-stats">
-              <span><b>${ss.length}</b> papéis</span><span><b>${done}</b> entregues</span><span><b>${count('andamento')}</b> em andamento</span><span><b>${count('travado')}</b> travados</span><span><b>${count('fila')}</b> na fila</span>
-              <span class="avs">${people.map((m) => avatar(m, 'sm')).join('')}</span>
-            </div>
-            <div class="prog big"><i style="width:${pct}%"></i></div>
-          </div>
-        </div>
-      </div>
-      ${ss.length ? '' : '<div class="empty-state glass"><span class="big">📂</span>Pasta vazia. Pendura o primeiro papel desse projeto.</div>'}
-      <div class="thread ${anim ? 'anim' : ''}" id="thread">
-        <svg class="twine-svg" aria-hidden="true"><path class="twine-shadow"/><path class="twine"/><path class="twine-twist"/></svg>
-        ${items}
-        <button class="t-end" data-act="new-in-folder"><span class="t-knot" data-knot></span>＋ Próximo papel</button>
+        <div class="kpis compact">${kpi(ss.length, 'cards')}${kpi(cnt('entregue'), 'concluídos')}${kpi(cnt('andamento'), 'em andamento')}${kpi(cnt('travado'), 'bloqueados')}${kpi(cnt('fila'), 'a fazer')}</div>
+        ${people.length ? `<div class="p-people"><span class="p-lbl">Equipe</span>${people.map((m) => `<span class="person">${avatar(m, 'xs')}${esc(m.name)}</span>`).join('')}</div>` : ''}
+      </section>
+      ${ss.length ? '' : '<div class="empty-block">Nenhum card neste projeto ainda.</div>'}
+      <div class="vtl ${anim ? 'anim' : ''}">
+        ${weeks.map((w) => `<div class="vtl-week" style="--n:${idx}">
+            <div class="vtl-wk"><span class="vtl-node"></span><b>${weekLabel(w.k)}</b><span>${weekRange(w.k)}</span><em>${plural(w.items.length, 'card', 'cards')}</em></div>
+            ${w.items.map((s) => {
+              const i = idx++;
+              const tasks = allTasks(s.id);
+              const done = tasks.filter((t) => t.doneAt).length;
+              const notes = S.notes.filter((n) => n.stickerId === s.id && n.kind === 'note').sort((a, b) => b.ts - a.ts);
+              const owners = ownersOf(s);
+              return `<article class="vtl-item" data-act="open-sticker" data-id="${s.id}" style="--st:${col(s.column).color};--n:${i}" tabindex="0">
+                <span class="vtl-dot"></span>
+                <div class="vtl-card">
+                  <div class="vtl-top"><span class="step">#${i + 1}</span><b>${esc(s.title || 'Sem título')}</b>${pill(s.column)}</div>
+                  <div class="vtl-meta">
+                    <span class="vtl-owners">${owners.length ? avatars(owners, 'xs') + esc(owners.map((m) => m.name).join(', ')) : '<span class="no-owner">Sem responsável</span>'}</span>
+                    <span>Criado ${fmtShort(s.createdAt)}${s.doneAt ? ` · Concluído ${fmtShort(s.doneAt)}` : ''}</span>
+                    ${tasks.length ? `<span class="m">${I.checks}${done}/${tasks.length}</span>` : ''}
+                    ${notes.length ? `<span class="m">${I.note}${notes.length}</span>` : ''}
+                  </div>
+                  ${notes[0] ? `<p class="vtl-note"><b>${esc(member(notes[0].authorId)?.name || '—')}:</b> ${esc(trunc(notes[0].text, 180))}</p>` : ''}
+                </div>
+              </article>`;
+            }).join('')}
+          </div>`).join('')}
+        <button class="vtl-add" data-act="new-in-folder" style="--n:${idx}"><span class="vtl-node add">${I.plus}</span>Novo card neste projeto</button>
       </div>
     </div>`;
-    requestAnimationFrame(() => drawTwine(anim));
-  }
-  function drawTwine(anim) {
-    const th = $('#thread');
-    if (!th || !th.offsetParent) return;
-    const pts = $$('[data-knot]', th).map((k) => {
-      let x = k.offsetWidth / 2, y = k.offsetHeight / 2, n = k;
-      while (n && n !== th) { x += n.offsetLeft; y += n.offsetTop; n = n.offsetParent; }
-      return [x, y];
-    });
-    const svg = $('.twine-svg', th);
-    svg.setAttribute('width', th.offsetWidth);
-    svg.setAttribute('height', th.scrollHeight);
-    if (pts.length < 2) { $$('path', svg).forEach((p) => p.setAttribute('d', '')); return; }
-    let d = `M${pts[0][0]},${pts[0][1]}`;
-    for (let i = 1; i < pts.length; i++) {
-      const [x0, y0] = pts[i - 1], [x1, y1] = pts[i];
-      const dy = Math.max(30, y1 - y0);
-      const sag = Math.min(60, Math.abs(x1 - x0) * 0.15);
-      d += ` C${x0},${y0 + dy * 0.55 + sag} ${x1},${y1 - dy * 0.55 + sag} ${x1},${y1}`;
-    }
-    $$('path', svg).forEach((p) => p.setAttribute('d', d));
-    const main = $('.twine', svg);
-    if (anim) {
-      const len = main.getTotalLength();
-      $$('path', svg).forEach((p) => {
-        if (p.classList.contains('twine-twist')) return;
-        p.style.transition = 'none';
-        p.style.strokeDasharray = len;
-        p.style.strokeDashoffset = len;
-        p.getBoundingClientRect();
-        p.style.transition = `stroke-dashoffset ${Math.min(2.4, 0.8 + pts.length * 0.12)}s cubic-bezier(.45,.1,.3,1)`;
-        p.style.strokeDashoffset = 0;
-      });
-    }
   }
 
-  /* ---------- refresh geral ---------- */
+  /* ---------- cadastros ---------- */
+  function openRegistry() {
+    const m = $('#modal');
+    const used = (pid) => S.stickers.filter((s) => s.projectId === pid).length;
+    m.innerHTML = `<div class="modal-card wide" role="dialog" aria-label="Pessoas e projetos">
+      <div class="modal-head"><h3>Pessoas e projetos</h3><button class="icon-btn" data-act="modal-close" aria-label="Fechar">${I.close}</button></div>
+      <p class="muted">Os cadastros padrão vêm do arquivo <code>config.js</code>. Clique na cor para alterá-la.</p>
+      <div class="reg-grid">
+        <section><h4 class="sec-title">Pessoas</h4>
+          ${S.members.map((mm) => `<div class="reg-row">
+            <button class="av md" style="--c:${mm.color}" data-act="member-color" data-mid="${mm.id}" aria-label="Alterar cor">${esc(initials(mm.name))}</button>
+            <input value="${esc(mm.name)}" data-member="${mm.id}" placeholder="Nome">
+            <button class="icon-btn" data-act="member-del" data-mid="${mm.id}" aria-label="Remover">${I.trash}</button></div>`).join('')}
+          <button class="btn sm ghost" data-act="member-add">${I.plus}Adicionar pessoa</button>
+        </section>
+        <section><h4 class="sec-title">Projetos</h4>
+          ${S.projects.map((p) => `<div class="reg-row">
+            <button class="swatch" style="--pc:${p.color}" data-act="project-color" data-prid="${p.id}" aria-label="Alterar cor"></button>
+            <input value="${esc(p.name)}" data-projname="${p.id}" placeholder="Nome do projeto">
+            <span class="muted small-n" title="cards">${used(p.id) || ''}</span>
+            <button class="icon-btn" data-act="project-del" data-prid="${p.id}" aria-label="Remover">${I.trash}</button></div>`).join('')}
+          <button class="btn sm ghost" data-act="project-add">${I.plus}Adicionar projeto</button>
+        </section>
+      </div>
+      <div class="modal-actions"><span></span><button class="btn primary" data-act="modal-close">Concluir</button></div>
+    </div>`;
+    m.classList.add('open');
+  }
+  function closeModal() { newDraft = null; $('#modal').classList.remove('open'); refresh(); }
+
+  /* ---------- render geral ---------- */
   let boardT;
   function refresh(fromServer) {
     if (!fromServer) save();
+    renderSidebar();
+    renderTopbar();
     if (!drag || !drag.started) renderBoard();
     if (openId) renderSheet();
     renderDaily();
@@ -1097,15 +1095,16 @@
   }
   function setView(v) {
     view = v;
-    $$('#tabs button').forEach((b) => b.classList.toggle('on', b.dataset.view === v));
     $('#board').classList.toggle('hidden', v !== 'board');
     $('#history').classList.toggle('hidden', v !== 'history');
     $('#projects').classList.toggle('hidden', v !== 'projects');
-    if (v === 'history') renderHistory();
-    if (v === 'projects') { folderAnim = true; renderFolders(); }
-    renderBoard();
+    if (v === 'projects') folderAnim = true;
+    if (v === 'board') $('#board').classList.add('intro');
+    refresh();
     window.scrollTo({ top: 0 });
+    setTimeout(() => $('#board').classList.remove('intro'), 900);
   }
+  function animateBoard() { $('#board').classList.add('intro'); refresh(); setTimeout(() => $('#board').classList.remove('intro'), 900); }
 
   /* ---------- ações ---------- */
   function addTask(sid, root) {
@@ -1130,10 +1129,13 @@
   }
   const toggleIn = (arr, id) => (arr.includes(id) ? arr.filter((x) => x !== id) : [...arr, id]);
   const stepWeek = (wk, n) => (n === 'now' ? thisWeek() : shiftWeek(wk, +n));
+  const keepTitle = () => { if (newDraft && $('#newTitle')) newDraft.title = $('#newTitle').value; };
 
   document.addEventListener('click', (e) => {
     const menu = $('#menu');
     if (menu.classList.contains('open') && !e.target.closest('.menu-wrap')) menu.classList.remove('open');
+    const navB = e.target.closest('#tabs [data-view]');
+    if (navB) { setView(navB.dataset.view); return; }
     const b = e.target.closest('[data-act]');
     if (!b) return;
     const act = b.dataset.act;
@@ -1142,58 +1144,60 @@
     const id = b.dataset.id;
     const st = stk(sid);
     switch (act) {
+      case 'new': newSticker(view === 'projects' && S.ui.folder && S.ui.folder !== '_none' ? S.ui.folder : undefined); break;
+      case 'new-in-col': newSticker(undefined, b.dataset.col); break;
+      case 'meet-start': startMeeting(); break;
+      case 'menu-toggle': menu.classList.toggle('open'); break;
+      case 'filter-project':
+        if (view === 'projects') { S.ui.folder = b.dataset.prid; folderAnim = true; refresh(); break; }
+        S.ui.fProject = S.ui.fProject === b.dataset.prid ? '' : b.dataset.prid;
+        if (view !== 'board') setView('board'); else animateBoard();
+        break;
+      case 'filter-person':
+        S.ui.fPerson = S.ui.fPerson === b.dataset.mid ? '' : b.dataset.mid;
+        if (view !== 'board') setView('board'); else animateBoard();
+        break;
       case 'close-sheet': closeSheet(); break;
       case 'set-col':
-        if (st && moveTo(st, b.dataset.col)) {
-          st.order = S.stickers.filter((x) => x.column === st.column).length;
-          refresh();
-          if (st.column === 'entregue') { const r = b.getBoundingClientRect(); confetti(r.left + r.width / 2, r.top); }
-        }
+        if (st && moveTo(st, b.dataset.col)) { st.order = S.stickers.filter((x) => x.column === st.column).length; refresh(); }
         break;
       case 'set-project': if (st) { st.projectId = b.dataset.prid; S.ui.lastProject = st.projectId; refresh(); } break;
-      case 'toggle-resp': {
-        const target = b.closest('.stage-card') ? stk(b.closest('.stage-card').dataset.sid) : st;
-        if (target) { target.owners = toggleIn(target.owners, b.dataset.mid); refresh(); }
-        break;
-      }
+      case 'toggle-resp': if (st) { st.owners = toggleIn(st.owners, b.dataset.mid); refresh(); } break;
       case 'sticker-week': if (st) { st.week = stepWeek(st.week, b.dataset.n); refresh(); } break;
       case 'del-sticker': {
-        if (!st || !confirm(`Apagar o sticker “${st.title || 'Sem título'}” e todo o histórico dele?`)) break;
+        if (!st || !confirm(`Excluir o card “${st.title || 'Sem título'}” e todo o seu histórico?`)) break;
         S.stickers = S.stickers.filter((q) => q.id !== st.id);
         S.tasks = S.tasks.filter((t) => t.stickerId !== st.id);
         S.notes = S.notes.filter((n) => n.stickerId !== st.id);
-        closeSheet(); refresh(); toast('Sticker apagado');
+        closeSheet(); refresh(); toast('Card excluído');
         break;
       }
-      case 'week-shift': S.ui.week = shiftWeek(S.ui.week, +b.dataset.n); $('#board').classList.add('intro'); refresh(); setTimeout(() => $('#board').classList.remove('intro'), 1200); break;
-      case 'week-now': S.ui.week = thisWeek(); refresh(); break;
-      case 'week-all': S.ui.week = S.ui.week === 'all' ? thisWeek() : 'all'; refresh(); break;
+      case 'week-shift': S.ui.week = shiftWeek(S.ui.week, +b.dataset.n); animateBoard(); break;
+      case 'week-now': S.ui.week = thisWeek(); animateBoard(); break;
+      case 'week-all': S.ui.week = S.ui.week === 'all' ? thisWeek() : 'all'; animateBoard(); break;
       case 'add-task': addTask(sid, root); break;
       case 'toggle-task': {
         const t = S.tasks.find((x) => x.id === id);
         if (!t) break;
-        if (t.doneAt) { t.doneAt = null; logEvent(t.stickerId, `Reaberta: “${t.text}”`); refresh(); break; }
+        if (t.doneAt) { t.doneAt = null; logEvent(t.stickerId, `Pendência reaberta: “${t.text}”`); refresh(); break; }
         b.closest('.task').classList.add('completing');
-        const r = b.getBoundingClientRect();
-        confetti(r.left + 10, r.top + 10, 14);
         setTimeout(() => {
           t.doneAt = now();
           const who = member(t.ownerId);
-          logEvent(t.stickerId, `✓ ${who ? who.name + ' resolveu' : 'Resolvida'}: “${t.text}”`);
+          logEvent(t.stickerId, `Pendência concluída${who ? ' por ' + who.name : ''}: “${t.text}”`);
           refresh();
-        }, 560);
+        }, 420);
         break;
       }
       case 'del-task': S.tasks = S.tasks.filter((t) => t.id !== id); refresh(); break;
       case 'add-note': addNote(sid, root); break;
       case 'del-note': S.notes = S.notes.filter((n) => n.id !== id); refresh(); break;
-      case 'owner': S.ui.owner = b.dataset.mid || null; refresh(); break;
       case 'speaker': S.ui.speaker = b.dataset.mid; refresh(); break;
 
-      case 'new-project': newDraft.title = $('#newTitle').value; newDraft.projectId = b.dataset.prid; renderNewModal(); break;
-      case 'new-resp': newDraft.title = $('#newTitle').value; newDraft.owners = toggleIn(newDraft.owners, b.dataset.mid); renderNewModal(); break;
-      case 'new-week': newDraft.title = $('#newTitle').value; newDraft.week = stepWeek(newDraft.week, b.dataset.n); renderNewModal(); break;
-      case 'new-col': newDraft.title = $('#newTitle').value; newDraft.column = b.dataset.col; renderNewModal(); break;
+      case 'new-project': keepTitle(); newDraft.projectId = b.dataset.prid; renderNewModal(); break;
+      case 'new-resp': keepTitle(); newDraft.owners = toggleIn(newDraft.owners, b.dataset.mid); renderNewModal(); break;
+      case 'new-week': keepTitle(); newDraft.week = stepWeek(newDraft.week, b.dataset.n); renderNewModal(); break;
+      case 'new-col': keepTitle(); newDraft.column = b.dataset.col; renderNewModal(); break;
       case 'new-create': createFromDraft(); break;
 
       case 'meet-go': meetGo(+b.dataset.i); break;
@@ -1201,39 +1205,40 @@
       case 'meet-next': meetGo(S.activeMeeting.idx + 1); break;
       case 'meet-end': endMeeting(); break;
       case 'meet-cancel':
-        if (confirm('Descartar essa reunião? (as anotações e pendências continuam salvas nos stickers)')) { S.activeMeeting = null; lastStageKey = ''; refresh(); }
+        if (confirm('Descartar esta reunião? Pendências e registros já feitos continuam salvos nos cards.')) { S.activeMeeting = null; lastStageKey = ''; refresh(); }
         break;
       case 'summary-close': summaryId = null; refresh(); break;
-      case 'open-folder': S.ui.folder = b.dataset.prid; folderAnim = true; save(); renderFolders(); window.scrollTo({ top: 0 }); break;
-      case 'close-folder': S.ui.folder = null; folderAnim = true; save(); renderFolders(); break;
-      case 'goto-folder': closeSheet(); S.ui.folder = b.dataset.prid; setView('projects'); break;
-      case 'open-sticker': openSticker(b.dataset.id); break;
-      case 'new-in-folder': newSticker(S.ui.folder !== '_none' ? S.ui.folder : undefined); break;
       case 'view-meeting': summaryId = b.dataset.did; renderDaily(); break;
       case 'copy-meeting': { const rec = S.meetings.find((d) => d.id === b.dataset.did); if (rec) copyText(summaryText(meetingTitle(rec), rec.summary)); break; }
       case 'del-meeting':
-        if (confirm('Apagar o registro dessa reunião?')) { S.meetings = S.meetings.filter((d) => d.id !== b.dataset.did); refresh(); }
+        if (confirm('Excluir o registro desta reunião?')) { S.meetings = S.meetings.filter((d) => d.id !== b.dataset.did); refresh(); }
         break;
-      case 'copy-week': { const k = b.dataset.week; copyText(summaryText(`*${weekLabel(k)}* (${weekRange(k)})`, weekSummary(k))); break; }
+      case 'copy-week': { const k = b.dataset.week; copyText(summaryText(`Resumo semanal — ${weekLabel(k)} (${weekRange(k)})`, weekSummary(k))); break; }
 
-      case 'registry': menu.classList.remove('open'); openRegistry(); break;
+      case 'open-folder': S.ui.folder = b.dataset.prid; folderAnim = true; refresh(); window.scrollTo({ top: 0 }); break;
+      case 'close-folder': S.ui.folder = null; folderAnim = true; refresh(); break;
+      case 'goto-folder': closeSheet(); S.ui.folder = b.dataset.prid; setView('projects'); break;
+      case 'open-sticker': openSticker(b.dataset.id); break;
+      case 'new-in-folder': newSticker(S.ui.folder !== '_none' ? S.ui.folder : undefined); break;
+
+      case 'registry': openRegistry(); break;
       case 'export': {
         menu.classList.remove('open');
-        const blob = new Blob([JSON.stringify(S, null, 2)], { type: 'application/json' });
+        const blob = new Blob([JSON.stringify(shared(), null, 2)], { type: 'application/json' });
         const a = document.createElement('a');
         a.href = URL.createObjectURL(blob);
-        a.download = `varal-backup-${thisWeek()}.json`;
+        a.download = `pulse-backup-${thisWeek()}.json`;
         a.click();
         setTimeout(() => URL.revokeObjectURL(a.href), 1000);
-        toast('Backup baixado 💾');
+        toast('Backup exportado');
         break;
       }
       case 'import': menu.classList.remove('open'); $('#importFile').click(); break;
       case 'reset':
         menu.classList.remove('open');
-        if (confirm('Apagar todos os stickers, pendências, anotações e histórico? (pessoas e projetos ficam) Não dá pra desfazer.')) {
+        if (confirm('Excluir todos os cards, pendências, registros e o histórico? Pessoas e projetos serão mantidos. Esta ação não pode ser desfeita.')) {
           S.stickers = []; S.tasks = []; S.notes = []; S.meetings = []; S.activeMeeting = null;
-          closeSheet(); summaryId = null; refresh(); toast('Tudo limpo. Bora começar 🧺');
+          closeSheet(); summaryId = null; refresh(); toast('Dados excluídos');
         }
         break;
       case 'member-add':
@@ -1241,7 +1246,7 @@
         save(); openRegistry(); setTimeout(() => $$('[data-member]').pop()?.focus(), 30);
         break;
       case 'member-del': {
-        if (S.members.length <= 1) { toast('Precisa ter pelo menos uma pessoa'); break; }
+        if (S.members.length <= 1) { toast('É necessário manter pelo menos uma pessoa'); break; }
         const mid = b.dataset.mid;
         S.members = S.members.filter((m) => m.id !== mid);
         if (mid.startsWith('cfg-')) S.removed.push(mid);
@@ -1256,14 +1261,14 @@
         break;
       }
       case 'project-add':
-        S.projects.push({ id: uid(), name: '', color: PAPERS[S.projects.length % PAPERS.length] });
+        S.projects.push({ id: uid(), name: '', color: PCOLORS[S.projects.length % PCOLORS.length] });
         save(); openRegistry(); setTimeout(() => $$('[data-projname]').pop()?.focus(), 30);
         break;
       case 'project-del': {
         const pid = b.dataset.prid;
         const n = S.stickers.filter((s) => s.projectId === pid).length;
-        if (S.projects.length <= 1) { toast('Precisa ter pelo menos um projeto'); break; }
-        if (n && !confirm(`Esse projeto tem ${plural(n, 'sticker', 'stickers')}. Remover mesmo assim? (os stickers ficam “Sem projeto”)`)) break;
+        if (S.projects.length <= 1) { toast('É necessário manter pelo menos um projeto'); break; }
+        if (n && !confirm(`Este projeto possui ${plural(n, 'card', 'cards')}. Remover mesmo assim? Os cards ficarão como “Sem projeto”.`)) break;
         S.projects = S.projects.filter((p) => p.id !== pid);
         if (pid.startsWith('cfg-')) S.removed.push(pid);
         S = normalize(S); save(); openRegistry();
@@ -1271,7 +1276,7 @@
       }
       case 'project-color': {
         const p = project(b.dataset.prid);
-        p.color = PAPERS[(PAPERS.indexOf(p.color) + 1) % PAPERS.length];
+        p.color = PCOLORS[(PCOLORS.indexOf(p.color) + 1) % PCOLORS.length];
         save(); openRegistry();
         break;
       }
@@ -1282,6 +1287,7 @@
   document.addEventListener('change', (e) => {
     const t = e.target;
     if (t.dataset.filter) { S.ui[t.dataset.filter] = t.value; refresh(); }
+    if (t.dataset.ui === 'owner') { S.ui.owner = t.value || null; save(); }
   });
   document.addEventListener('input', (e) => {
     const t = e.target;
@@ -1291,7 +1297,7 @@
       if (!st) return;
       st[t.dataset.field] = t.value;
       save();
-      clearTimeout(boardT); boardT = setTimeout(renderBoard, 250);
+      clearTimeout(boardT); boardT = setTimeout(() => { renderBoard(); if (view === 'projects') renderFolders(); }, 250);
       return;
     }
     if (t.dataset.member) {
@@ -1320,7 +1326,7 @@
   });
   document.addEventListener('toggle', (e) => {
     if (e.target.classList?.contains('done-list')) S.ui.showDone = e.target.open;
-    if (e.target.classList?.contains('hist-item') && e.target.open) S.ui.histOpen = e.target.dataset.week;
+    if (e.target.classList?.contains('hweek') && e.target.open) S.ui.histOpen = e.target.dataset.week;
   }, true);
 
   document.addEventListener('keydown', (e) => {
@@ -1343,8 +1349,8 @@
       if ($('#modal').classList.contains('open')) { closeModal(); return; }
       if (isTyping()) { document.activeElement.blur(); return; }
       if (openId) { closeSheet(); return; }
-      if (view === 'projects' && S.ui.folder) { S.ui.folder = null; folderAnim = true; save(); renderFolders(); return; }
       if (summaryId && !S.activeMeeting) { summaryId = null; refresh(); return; }
+      if (view === 'projects' && S.ui.folder) { S.ui.folder = null; folderAnim = true; refresh(); return; }
       return;
     }
     if (isTyping() || $('#modal').classList.contains('open')) return;
@@ -1354,21 +1360,15 @@
       return;
     }
     if ((e.key === 'n' || e.key === 'N') && !e.metaKey && !e.ctrlKey && !openId) { e.preventDefault(); newSticker(); }
-    if (e.key === 'Enter' && t.classList?.contains('card')) openSticker(t.dataset.id);
+    if (e.key === 'Enter' && (t.classList?.contains('card') || t.classList?.contains('vtl-item'))) openSticker(t.dataset.id);
   });
 
   $('#board').addEventListener('pointerdown', onPointerDown);
   window.addEventListener('pointermove', onPointerMove, { passive: false });
   window.addEventListener('pointerup', onPointerUp);
   window.addEventListener('pointercancel', onPointerUp);
-  window.addEventListener('resize', () => { $$('#board .line-track').forEach(layoutSag); if (view === 'projects') drawTwine(false); });
-
   $('#scrim').addEventListener('click', closeSheet);
   $('#modal').addEventListener('click', (e) => { if (e.target.id === 'modal') closeModal(); });
-  $('#btnMenu').addEventListener('click', () => $('#menu').classList.toggle('open'));
-  $('#btnNew').addEventListener('click', newSticker);
-  $('#btnMeet').addEventListener('click', startMeeting);
-  $('#tabs').addEventListener('click', (e) => { const b = e.target.closest('[data-view]'); if (b) setView(b.dataset.view); });
   $('#importFile').addEventListener('change', (e) => {
     const f = e.target.files[0];
     e.target.value = '';
@@ -1378,14 +1378,13 @@
       try {
         const data = JSON.parse(r.result);
         if (!Array.isArray(data.stickers)) throw new Error('formato');
-        if (!confirm('Substituir tudo pelos dados desse backup?')) return;
-        S = normalize(data); closeSheet(); summaryId = null; refresh(); toast('Backup importado ✓');
-      } catch (err) { toast('Esse arquivo não parece um backup do Varal'); }
+        if (!confirm('Substituir todos os dados atuais pelos dados deste backup?')) return;
+        adopt(data); closeSheet(); summaryId = null; refresh(); toast('Backup importado');
+      } catch (err) { toast('Arquivo de backup inválido'); }
     };
     r.readAsText(f);
   });
 
-  // relógio da reunião
   setInterval(() => {
     if (!S.activeMeeting) return;
     const t = $('#timer');
@@ -1397,20 +1396,19 @@
       try {
         const st = await (await fetch('/api/state', { cache: 'no-store' })).json();
         rev = st.rev;
-        if (st.data) adopt(st.data);   // já tem dados no servidor
-        else save();                   // primeira vez: sobe o que tem (exemplos ou dados antigos do navegador)
-      } catch (e) {
-        setOffline(true);
-      }
+        if (st.data) adopt(st.data);
+        else save();
+      } catch (e) { setOffline(true); }
       setInterval(poll, 3000);
     }
-    $('#today').textContent = `${weekLabel(thisWeek())} · ${fmtDay(now())}`;
+    renderSidebar();
+    renderTopbar();
     renderBoard();
     renderDaily();
-    setTimeout(() => $('#board').classList.remove('intro'), 1600);
+    setTimeout(() => $('#board').classList.remove('intro'), 900);
     if (S.firstRun) {
       delete S.firstRun; save();
-      setTimeout(() => toast('Uns stickers de exemplo pra brincar. Limpa em ⋯ quando quiser.'), 900);
+      setTimeout(() => toast('Cards de exemplo carregados. Para limpar: Dados e backup › Excluir cards e histórico.'), 700);
     }
   }
   boot();

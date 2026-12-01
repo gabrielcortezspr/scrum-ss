@@ -2,7 +2,7 @@
 setlocal EnableExtensions
 chcp 65001 >nul
 cd /d "%~dp0"
-title Varal
+title Pulse
 set "PYTHONIOENCODING=utf-8"
 
 rem ---- Acha o Python (py launcher ou python no PATH) ----
