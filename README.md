@@ -31,6 +31,7 @@ Abra o `index.html` no navegador. Não precisa instalar nada.
   - **Pendências**: adicione (Enter), escolha quem fica com cada uma, marque como feita ✓ ou apague. Duplo clique edita o texto.
   - **O que a gente falou**: escolha quem está falando e anote. O histórico fica agrupado por semana.
 - **Começar reunião**: cronômetro de 15 min passando pelos stickers em aberto, agrupados por projeto (← → navega). No fim aparece um resumo com o que mudou e os responsáveis de cada coisa.
+- **Pastas**: cada projeto vira uma pasta. Abrindo uma pasta, todos os papéis daquele projeto saem em sequência, do primeiro ao último, **amarrados por um barbante** e separados por etiquetas de semana. Dá pra ver como o projeto foi andando. Clique num papel pra abrir os detalhes.
 - **Histórico**: uma ficha por semana (Week 49, Week 48…) com tudo que aconteceu: stickers, entregas, pendências resolvidas, anotações, **responsáveis** e as reuniões da semana. Tem botão pra **copiar o resumo da semana** e colar no chat.
 - **⋯ → Exportar/Importar backup**: salva e restaura tudo num arquivo `.json`.
 

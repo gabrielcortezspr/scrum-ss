@@ -543,17 +543,18 @@
       </div>
       ${workHTML(st)}
       <div class="sheet-foot"><span class="muted">Criado ${relAge(st.createdAt)}</span>
-        <button class="btn danger-ghost" data-act="del-sticker" data-sid="${st.id}">Apagar sticker</button></div>`;
+        <span><button class="btn ghost" data-act="goto-folder" data-prid="${st.projectId}">📁 Abrir pasta do projeto</button>
+        <button class="btn danger-ghost" data-act="del-sticker" data-sid="${st.id}">Apagar sticker</button></span></div>`;
     sh.scrollTop = scroll;
     restoreFocus(sh, f);
   }
 
   /* ---------- novo sticker ---------- */
-  function newSticker() {
+  function newSticker(presetProject) {
     const wk = S.ui.week === 'all' ? thisWeek() : S.ui.week;
     newDraft = {
       title: '',
-      projectId: S.ui.fProject || S.ui.lastProject || S.projects[0]?.id || '',
+      projectId: presetProject || S.ui.fProject || S.ui.lastProject || S.projects[0]?.id || '',
       owners: S.ui.fPerson ? [S.ui.fPerson] : [],
       week: wk,
       column: 'andamento',
@@ -596,7 +597,7 @@
     logEvent(st.id, 'Sticker criado');
     newDraft = null;
     $('#modal').classList.remove('open');
-    if (view !== 'board') setView('board');
+    if (view === 'history') setView('board');
     if (S.ui.week !== 'all' && st.week > S.ui.week) S.ui.week = st.week;
     refresh();
     const c = $(`#board .card[data-id="${st.id}"]`);
@@ -900,6 +901,135 @@
   }
   function closeModal() { newDraft = null; $('#modal').classList.remove('open'); refresh(); }
 
+  /* ---------- pastas: sequência de papéis amarrados por barbante ---------- */
+  let folderAnim = false;
+  const stickersOf = (pid) => S.stickers
+    .filter((s) => (pid === '_none' ? !project(s.projectId) : s.projectId === pid))
+    .sort((a, b) => a.week.localeCompare(b.week) || a.createdAt - b.createdAt);
+  function folderList() {
+    const list = S.projects.map((p) => ({ id: p.id, name: p.name, color: p.color }));
+    if (S.stickers.some((s) => !project(s.projectId))) list.push({ id: '_none', name: 'Sem projeto', color: '#ececec' });
+    return list;
+  }
+  function renderFolders() {
+    const el = $('#projects');
+    if (S.ui.folder && folderList().some((f) => f.id === S.ui.folder)) { renderFolder(S.ui.folder); return; }
+    S.ui.folder = null;
+    const anim = folderAnim; folderAnim = false;
+    el.innerHTML = `<div class="folders-wrap">
+      <div class="hist-head"><h1>Pastas</h1><p class="muted">Abre a pasta de um projeto pra puxar todos os papéis dele, em sequência.</p></div>
+      <div class="folders ${anim ? 'anim' : ''}">${folderList().map((p, i) => {
+        const ss = stickersOf(p.id);
+        const done = ss.filter((s) => s.column === 'entregue').length;
+        const peek = ss.slice(-3);
+        const weeks = ss.length ? (ss[0].week === ss[ss.length - 1].week ? weekShort(ss[0].week) : `${weekShort(ss[0].week)} → ${weekShort(ss[ss.length - 1].week)}`) : 'vazia';
+        return `<button class="folder" data-act="open-folder" data-prid="${p.id}" style="--paper:${p.color};--n:${i}" aria-label="Abrir pasta ${esc(p.name)}">
+          <div class="folder-back"></div>
+          <div class="folder-papers">${peek.map((s, j) => `<div class="peek" style="--j:${j};--tilt:${tiltOf(s.id)}deg;--paper:${p.color}"><span>${esc(trunc(s.title, 30))}</span></div>`).join('')}</div>
+          <div class="folder-front">
+            <b>${esc(p.name)}</b>
+            <span>${plural(ss.length, 'papel', 'papéis')} · ${done} ${done === 1 ? 'entregue' : 'entregues'}</span>
+            <div class="prog"><i style="width:${ss.length ? Math.round((done / ss.length) * 100) : 0}%"></i></div>
+            <small>${weeks}</small>
+          </div>
+        </button>`;
+      }).join('')}</div></div>`;
+  }
+  function renderFolder(pid) {
+    const el = $('#projects');
+    const f = folderList().find((x) => x.id === pid);
+    const ss = stickersOf(pid);
+    const anim = folderAnim; folderAnim = false;
+    const count = (c) => ss.filter((s) => s.column === c).length;
+    const done = count('entregue');
+    const people = [...new Set(ss.flatMap((s) => s.owners))].map(member).filter(Boolean);
+    const pct = ss.length ? Math.round((done / ss.length) * 100) : 0;
+    let lastWeek = null;
+    let side = 0;
+    const items = ss.map((s, i) => {
+      let head = '';
+      if (s.week !== lastWeek) {
+        head = `<div class="t-week"><span class="t-knot" data-knot></span><b>${weekLabel(s.week)}</b><small>${weekRange(s.week)}</small></div>`;
+        lastWeek = s.week;
+      }
+      const open = openTasks(s.id).length;
+      const resolved = S.tasks.filter((t) => t.stickerId === s.id && t.doneAt).length;
+      const notes = S.notes.filter((n) => n.stickerId === s.id && n.kind === 'note').sort((a, b) => b.ts - a.ts);
+      const owners = s.owners.map(member).filter(Boolean);
+      const r = side++ % 2 ? 'r' : 'l';
+      return head + `<article class="t-paper side-${r}" data-act="open-sticker" data-id="${s.id}" style="--paper:${f.color};--tilt:${(tiltOf(s.id) * 1.4).toFixed(2)}deg;--n:${i}" tabindex="0">
+        <span class="t-knot" data-knot></span>
+        <div class="stamp">${weekShort(s.week)}</div>
+        <div class="t-step">#${i + 1}</div>
+        <h3>${esc(s.title || 'Sem título')}</h3>
+        <div class="sum-meta">${colTag(s.column)}</div>
+        <div class="owners-line">${owners.length ? owners.map((m) => `<span class="owner-tag">${avatar(m, 'sm')}${esc(m.name)}</span>`).join('') : '<span class="no-owner">sem responsável</span>'}</div>
+        ${notes[0] ? `<p class="last"><b>${esc(member(notes[0].authorId)?.name || 'Alguém')}:</b> ${esc(trunc(notes[0].text, 140))}</p>` : ''}
+        <div class="t-foot">
+          <span>criado ${fmtShort(s.createdAt)}${s.doneAt ? ` · entregue ${fmtShort(s.doneAt)}` : ''}</span>
+          <span>${resolved ? `✓ ${resolved}` : ''}${resolved && open ? ' · ' : ''}${open ? `${open} aberta${open > 1 ? 's' : ''}` : ''}${notes.length ? ` · 📝 ${notes.length}` : ''}</span>
+        </div>
+      </article>`;
+    }).join('');
+    el.innerHTML = `<div class="folder-open">
+      <div class="fo-head">
+        <button class="btn" data-act="close-folder">‹ Pastas</button>
+        <div class="fo-title" style="--paper:${f.color}">
+          <div class="fo-tab"></div>
+          <div class="fo-body">
+            <div class="fo-name"><h1>${esc(f.name)}</h1><span class="muted">${ss.length ? `${weekShort(ss[0].week)} → ${weekShort(ss[ss.length - 1].week)}` : ''}</span></div>
+            <div class="fo-stats">
+              <span><b>${ss.length}</b> papéis</span><span><b>${done}</b> entregues</span><span><b>${count('andamento')}</b> em andamento</span><span><b>${count('travado')}</b> travados</span><span><b>${count('fila')}</b> na fila</span>
+              <span class="avs">${people.map((m) => avatar(m, 'sm')).join('')}</span>
+            </div>
+            <div class="prog big"><i style="width:${pct}%"></i></div>
+          </div>
+        </div>
+      </div>
+      ${ss.length ? '' : '<div class="empty-state glass"><span class="big">📂</span>Pasta vazia. Pendura o primeiro papel desse projeto.</div>'}
+      <div class="thread ${anim ? 'anim' : ''}" id="thread">
+        <svg class="twine-svg" aria-hidden="true"><path class="twine-shadow"/><path class="twine"/><path class="twine-twist"/></svg>
+        ${items}
+        <button class="t-end" data-act="new-in-folder"><span class="t-knot" data-knot></span>＋ Próximo papel</button>
+      </div>
+    </div>`;
+    requestAnimationFrame(() => drawTwine(anim));
+  }
+  function drawTwine(anim) {
+    const th = $('#thread');
+    if (!th || !th.offsetParent) return;
+    const pts = $$('[data-knot]', th).map((k) => {
+      let x = k.offsetWidth / 2, y = k.offsetHeight / 2, n = k;
+      while (n && n !== th) { x += n.offsetLeft; y += n.offsetTop; n = n.offsetParent; }
+      return [x, y];
+    });
+    const svg = $('.twine-svg', th);
+    svg.setAttribute('width', th.offsetWidth);
+    svg.setAttribute('height', th.scrollHeight);
+    if (pts.length < 2) { $$('path', svg).forEach((p) => p.setAttribute('d', '')); return; }
+    let d = `M${pts[0][0]},${pts[0][1]}`;
+    for (let i = 1; i < pts.length; i++) {
+      const [x0, y0] = pts[i - 1], [x1, y1] = pts[i];
+      const dy = Math.max(30, y1 - y0);
+      const sag = Math.min(60, Math.abs(x1 - x0) * 0.15);
+      d += ` C${x0},${y0 + dy * 0.55 + sag} ${x1},${y1 - dy * 0.55 + sag} ${x1},${y1}`;
+    }
+    $$('path', svg).forEach((p) => p.setAttribute('d', d));
+    const main = $('.twine', svg);
+    if (anim) {
+      const len = main.getTotalLength();
+      $$('path', svg).forEach((p) => {
+        if (p.classList.contains('twine-twist')) return;
+        p.style.transition = 'none';
+        p.style.strokeDasharray = len;
+        p.style.strokeDashoffset = len;
+        p.getBoundingClientRect();
+        p.style.transition = `stroke-dashoffset ${Math.min(2.4, 0.8 + pts.length * 0.12)}s cubic-bezier(.45,.1,.3,1)`;
+        p.style.strokeDashoffset = 0;
+      });
+    }
+  }
+
   /* ---------- refresh geral ---------- */
   let boardT;
   function refresh() {
@@ -908,13 +1038,18 @@
     if (openId) renderSheet();
     renderDaily();
     if (view === 'history') renderHistory();
+    if (view === 'projects') renderFolders();
   }
   function setView(v) {
     view = v;
     $$('#tabs button').forEach((b) => b.classList.toggle('on', b.dataset.view === v));
     $('#board').classList.toggle('hidden', v !== 'board');
     $('#history').classList.toggle('hidden', v !== 'history');
-    if (v === 'history') { renderHistory(); renderFilterbar(); } else renderBoard();
+    $('#projects').classList.toggle('hidden', v !== 'projects');
+    if (v === 'history') renderHistory();
+    if (v === 'projects') { folderAnim = true; renderFolders(); }
+    renderBoard();
+    window.scrollTo({ top: 0 });
   }
 
   /* ---------- ações ---------- */
@@ -1014,6 +1149,11 @@
         if (confirm('Descartar essa reunião? (as anotações e pendências continuam salvas nos stickers)')) { S.activeMeeting = null; lastStageKey = ''; refresh(); }
         break;
       case 'summary-close': summaryId = null; refresh(); break;
+      case 'open-folder': S.ui.folder = b.dataset.prid; folderAnim = true; save(); renderFolders(); window.scrollTo({ top: 0 }); break;
+      case 'close-folder': S.ui.folder = null; folderAnim = true; save(); renderFolders(); break;
+      case 'goto-folder': closeSheet(); S.ui.folder = b.dataset.prid; setView('projects'); break;
+      case 'open-sticker': openSticker(b.dataset.id); break;
+      case 'new-in-folder': newSticker(S.ui.folder !== '_none' ? S.ui.folder : undefined); break;
       case 'view-meeting': summaryId = b.dataset.did; renderDaily(); break;
       case 'copy-meeting': { const rec = S.meetings.find((d) => d.id === b.dataset.did); if (rec) copyText(summaryText(meetingTitle(rec), rec.summary)); break; }
       case 'del-meeting':
@@ -1148,6 +1288,7 @@
       if ($('#modal').classList.contains('open')) { closeModal(); return; }
       if (isTyping()) { document.activeElement.blur(); return; }
       if (openId) { closeSheet(); return; }
+      if (view === 'projects' && S.ui.folder) { S.ui.folder = null; folderAnim = true; save(); renderFolders(); return; }
       if (summaryId && !S.activeMeeting) { summaryId = null; refresh(); return; }
       return;
     }
@@ -1165,7 +1306,7 @@
   window.addEventListener('pointermove', onPointerMove, { passive: false });
   window.addEventListener('pointerup', onPointerUp);
   window.addEventListener('pointercancel', onPointerUp);
-  window.addEventListener('resize', () => $$('#board .line-track').forEach(layoutSag));
+  window.addEventListener('resize', () => { $$('#board .line-track').forEach(layoutSag); if (view === 'projects') drawTwine(false); });
 
   $('#scrim').addEventListener('click', closeSheet);
   $('#modal').addEventListener('click', (e) => { if (e.target.id === 'modal') closeModal(); });
